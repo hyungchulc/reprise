@@ -92,6 +92,7 @@ final class AppModel: ObservableObject {
     @Published var recordingOffset: TimeInterval?
     /// The time a recording stays open for while the timeline moves.
     private var recordingSpan: ClosedRange<Date>?
+    private var pendingRecordingNavigation: UUID?
     @Published private(set) var timelineAxis = MemoryTimelineAxis(entries: [])
     @Published var stats = LibraryStats()
     @Published var usages: [UsageEntry] = []
@@ -626,28 +627,65 @@ final class AppModel: ObservableObject {
     }
 
     /// Opens a recording, at `date` when it is chosen part-way through, and moves the timeline there.
-    func openRecording(_ moment: Moment, at date: Date? = nil) async {
+    func openRecording(_ moment: Moment, at date: Date? = nil, readScreen: ((Date) async throws -> Moment?)? = nil) async {
         guard moment.kind == "meeting" else { return }
-        searchOnly = false
-        recordingSpan = nil
-        openRecording = moment
-        let start = moment.timestamp, end = start.addingTimeInterval(moment.audioDuration ?? 0)
-        let target = min(end, max(start, date ?? start))
-        let offset = target.timeIntervalSince(start)
-        recordingOffset = offset >= 1 ? offset : nil
-        await jump(to: target)
-        guard openRecording?.id == moment.id else { return }
-        // The nearest screen can sit just outside a recording, so the span includes it.
-        let landed = timelineDate ?? target
-        recordingSpan = min(start, landed).addingTimeInterval(-60)...max(end, landed).addingTimeInterval(60)
+        let navigation = beginRecordingNavigation()
+        await presentRecording(moment, at: date, navigation: navigation, readScreen: readScreen)
     }
 
     func openRecording(id: String, at date: Date? = nil) async {
-        do { if let moment = try await store.moment(id: id) { await openRecording(moment, at: date) } }
-        catch { self.error = error.localizedDescription }
+        let navigation = beginRecordingNavigation()
+        defer { if pendingRecordingNavigation == navigation { pendingRecordingNavigation = nil } }
+        do {
+            guard let moment = try await store.moment(id: id), moment.kind == "meeting",
+                  isPendingRecordingNavigation(navigation) else { return }
+            await presentRecording(moment, at: date, navigation: navigation)
+        } catch {
+            if isPendingRecordingNavigation(navigation) { self.error = error.localizedDescription }
+        }
+    }
+
+    private func beginRecordingNavigation() -> UUID {
+        cancelNavigation()
+        pendingRecordingNavigation = navigationGeneration
+        return navigationGeneration
+    }
+
+    private func isPendingRecordingNavigation(_ navigation: UUID) -> Bool {
+        !Task.isCancelled && pendingRecordingNavigation == navigation && navigationGeneration == navigation
+    }
+
+    private func presentRecording(_ moment: Moment, at date: Date?, navigation: UUID,
+                                  readScreen: ((Date) async throws -> Moment?)? = nil) async {
+        defer { if pendingRecordingNavigation == navigation { pendingRecordingNavigation = nil } }
+        let start = moment.timestamp, end = start.addingTimeInterval(moment.audioDuration ?? 0)
+        let target = min(end, max(start, date ?? start))
+        do {
+            let screen: Moment?
+            if let readScreen { screen = try await readScreen(target) }
+            else { screen = try await store.nearest(to: target) }
+            guard isPendingRecordingNavigation(navigation) else { return }
+            // The nearest screen may be just outside the recording. Publish the panel and its
+            // bounds together, using this request's result rather than a screen from a later jump.
+            let landed = screen?.timestamp ?? target
+            recordingSpan = min(start, landed).addingTimeInterval(-60)...max(end, landed).addingTimeInterval(60)
+            searchOnly = false
+            openRecording = moment
+            let offset = target.timeIntervalSince(start)
+            recordingOffset = offset >= 1 ? offset : nil
+            if let screen {
+                await showMoment(screen, generation: navigation)
+            } else {
+                selection = nil
+                timelineDate = target
+            }
+        } catch {
+            if isPendingRecordingNavigation(navigation) { self.error = error.localizedDescription }
+        }
     }
 
     func closeRecording() {
+        pendingRecordingNavigation = nil
         openRecording = nil; recordingSpan = nil; recordingOffset = nil
     }
 
