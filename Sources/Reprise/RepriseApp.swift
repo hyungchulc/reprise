@@ -66,7 +66,10 @@ struct RepriseApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {
                 Button("Import Images...") { Task { await model.importImages() } }.keyboardShortcut("i", modifiers: [.command, .shift])
-                Button("Export Memories...") { Task { await model.exportLibrary() } }
+                Button("Export All Memories...") { Task { await model.exportMemories(.library) } }
+                if let scope = model.searchExportScope {
+                    Button(scope.resultTitle) { Task { await model.exportMemories(scope) } }
+                }
             }
             CommandGroup(replacing: .appSettings) {
                 Button("Settings...") { delegate.explorer?.show(); model.showSettings = true }.keyboardShortcut(",")

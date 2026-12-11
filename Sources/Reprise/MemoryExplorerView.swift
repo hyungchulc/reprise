@@ -18,7 +18,7 @@ struct MemoryExplorerView: View {
     @State private var zoom: Double = 1
     @State private var playing = false
     @State private var deleteConfirmation = false
-    @State private var deleteRecordingConfirmation = false
+    @State private var deletionTarget: Moment?
     @State private var searchFocused = false
     @StateObject private var audio = MemoryAudioPlayer()
     @State private var transcriptExpanded = true
@@ -103,7 +103,7 @@ struct MemoryExplorerView: View {
                          onSummarize: { Task { await model.summarize(moment) } },
                          onTranscribe: { engine in Task { await model.transcribeRecording(with: engine) } },
                          onRenameSpeaker: { speaker, name in Task { await model.renameSpeaker(speaker, to: name, in: moment) } },
-                         onDelete: { deleteRecordingConfirmation = true }, onClose: { audio.pause(); model.closeRecording() })
+                         onDelete: { confirmDeletion(of: moment) }, onClose: { audio.pause(); model.closeRecording() })
     }
 
     private func dialogs(_ content: some View) -> some View {
@@ -113,12 +113,22 @@ struct MemoryExplorerView: View {
         .alert("Reprise", isPresented: Binding(get: { model.error != nil }, set: { if !$0 { model.error = nil } })) {
             Button("OK") { model.error = nil }
         } message: { Text(model.error ?? "") }
-        .confirmationDialog("Delete this memory and its local media?", isPresented: $deleteConfirmation) {
-            Button("Delete Memory", role: .destructive) { Task { await model.deleteSelected() } }
+        .confirmationDialog(deletionTarget?.kind == "meeting"
+                            ? "Delete this recording, its transcript and its audio?"
+                            : "Delete this memory and its local media?",
+                            isPresented: $deleteConfirmation, presenting: deletionTarget) { target in
+            Button(target.kind == "meeting" ? "Delete Recording" : "Delete Memory", role: .destructive) {
+                Task { await model.deleteConfirmed(target) }
+            }
+        } message: { target in
+            Text(target.windowTitle.isEmpty ? target.appName : target.windowTitle)
+            Text(target.timestamp, format: .dateTime.month(.abbreviated).day().hour().minute())
         }
-        .confirmationDialog("Delete this recording, its transcript and its audio?", isPresented: $deleteRecordingConfirmation) {
-            Button("Delete Recording", role: .destructive) { audio.unload(); Task { await model.deleteRecording() } }
-        }
+    }
+
+    private func confirmDeletion(of target: Moment) {
+        deletionTarget = target
+        deleteConfirmation = true
     }
 
     /// What the memory view does when the model, the overlay or playback changes.
@@ -498,8 +508,13 @@ struct MemoryExplorerView: View {
     private var moreMenu: some View {
         Menu {
             Button("Import Images...", systemImage: "square.and.arrow.down") { Task { await model.importImages() } }
-            Button("Export Memories...", systemImage: "square.and.arrow.up") { Task { await model.exportLibrary() } }
-            Button("Delete Memory...", systemImage: "trash", role: .destructive) { deleteConfirmation = true }.disabled(model.selection == nil)
+            Button("Export All Memories...", systemImage: "square.and.arrow.up") { Task { await model.exportMemories(.library) } }
+            if let scope = model.searchExportScope {
+                Button(scope.resultTitle, systemImage: "line.3.horizontal.decrease") { Task { await model.exportMemories(scope) } }
+            }
+            Button("Delete Memory...", systemImage: "trash", role: .destructive) {
+                if let selected = model.selection { confirmDeletion(of: selected) }
+            }.disabled(model.selection == nil)
             Divider()
             Button("Settings...", systemImage: "gearshape") { model.showSettings = true }
         } label: { Image(systemName: "ellipsis").controlCell(width: 30, height: 36) }

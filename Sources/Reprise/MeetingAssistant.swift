@@ -86,6 +86,29 @@ final class MeetingAssistant: ObservableObject {
         var heard: Bool { !lines.isEmpty }
     }
 
+    /// Keeps pending transcript lines separate from work that has actually begun.
+    struct QuestionQueue {
+        enum Admission: Equatable { case begin, queued, ignored }
+
+        private var pending: Question?
+        private(set) var answered = Set<UUID>()
+
+        mutating func submit(_ question: Question, busy: Bool) -> Admission {
+            if busy {
+                guard !question.automatic || pending?.automatic != false else { return .ignored }
+                pending = question
+                return .queued
+            }
+            answered.formUnion(question.lines)
+            return .begin
+        }
+
+        mutating func takePending() -> Question? {
+            defer { pending = nil }
+            return pending
+        }
+    }
+
     struct Answer: Identifiable, Equatable {
         /// `working` says what the answer is waiting for, such as a web search.
         enum State: Equatable { case thinking, working(String), answering, done, failed(String) }
@@ -137,9 +160,8 @@ final class MeetingAssistant: ObservableObject {
     /// After OpenAI fails, Automatic answers go straight to the provider for a while instead of waiting on it each time.
     private var openAIRetry = Date.distantPast
     private var answering: Task<Void, Never>?
-    private var queued: Question?
-    /// Lines an answer has taken in, so a later question never takes them in again.
-    private var answered = Set<UUID>()
+    private var questions = QuestionQueue()
+    private var answered: Set<UUID> { questions.answered }
     /// The wait for the others to finish before their question is answered on its own.
     private var autoAnswering: Task<Void, Never>?
     /// A click waiting for the others to finish what they are saying.
@@ -203,7 +225,7 @@ final class MeetingAssistant: ObservableObject {
         halt()
         isRunning = false
         lines = []; answers = []; lastQuestion = nil; notice = nil; problem = nil; draft = ""
-        labels = 0; found = [:]; pageLabels = 0; pagesFound = [:]; answered = []
+        labels = 0; found = [:]; pageLabels = 0; pagesFound = [:]; questions = QuestionQueue()
     }
 
     /// Applies changed answer tools, such as web search or MCP servers, without starting over.
@@ -222,7 +244,7 @@ final class MeetingAssistant: ObservableObject {
         let hub = hub
         Task { await hub.disconnectAll() }
         speech.values.forEach { $0.stop() }
-        answering?.cancel(); answering = nil; queued = nil
+        answering?.cancel(); answering = nil; _ = questions.takePending()
         autoAnswering?.cancel(); autoAnswering = nil
         settling?.cancel(); settling = nil
         pauses.values.forEach { $0.cancel() }; pauses = [:]
@@ -405,15 +427,14 @@ final class MeetingAssistant: ObservableObject {
     /// before one answered on its own.
     func ask(_ question: Question) {
         guard isRunning else { return }
-        answered.formUnion(question.lines)
         // A click answers what the others said, so their question does not also answer itself.
         if question.heard, !question.automatic { autoAnswering?.cancel(); autoAnswering = nil }
-        if answering != nil {
-            if !question.automatic || queued?.automatic != false {
-                queued = question
-                if !question.automatic { show("Answers this after the current answer.") }
-            }
+        switch questions.submit(question, busy: answering != nil) {
+        case .begin: break
+        case .queued:
+            if !question.automatic { show("Answers this after the current answer.") }
             return
+        case .ignored: return
         }
         answers.append(Answer(question: question.text, automatic: question.automatic, heard: question.heard))
         if answers.count > 6 { answers.removeFirst(answers.count - 6) }
@@ -422,10 +443,7 @@ final class MeetingAssistant: ObservableObject {
             await self?.answer(id, question)
             guard let self, !Task.isCancelled else { return }
             self.answering = nil
-            if let next = self.queued {
-                self.queued = nil
-                self.ask(next)
-            }
+            if let next = self.questions.takePending() { self.ask(next) }
         }
     }
 

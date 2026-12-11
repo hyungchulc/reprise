@@ -216,7 +216,7 @@ struct SettingsView: View {
         }
         Section("Import & Export") {
             Button("Import Images...", systemImage: "square.and.arrow.down") { Task { await model.importImages() } }
-            Button("Export Memories...", systemImage: "square.and.arrow.up") { Task { await model.exportLibrary() } }
+            Button("Export All Memories...", systemImage: "square.and.arrow.up") { Task { await model.exportMemories(.library) } }
         }
     }
 

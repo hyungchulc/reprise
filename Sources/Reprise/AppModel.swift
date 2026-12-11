@@ -12,6 +12,28 @@ import UniformTypeIdentifiers
 @preconcurrency import UserNotifications
 import Vision
 
+enum MemoryExportScope {
+    case library
+    case matching(MomentQuery)
+    case supporting([String])
+
+    var resultTitle: String {
+        switch self {
+        case .library: return "Export All Memories..."
+        case .matching: return "Export Matching Memories..."
+        case .supporting: return "Export Supporting Memories..."
+        }
+    }
+
+    var fileLabel: String {
+        switch self {
+        case .library: return "Reprise-all-memories.json"
+        case .matching: return "Reprise-matching-memories.json"
+        case .supporting: return "Reprise-supporting-memories.json"
+        }
+    }
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     let root: URL
@@ -620,15 +642,6 @@ final class AppModel: ObservableObject {
         openRecording = nil; recordingSpan = nil; recordingOffset = nil
     }
 
-    func deleteRecording() async {
-        guard let recording = openRecording else { return }
-        do {
-            try await store.delete(ids: [recording.id])
-            closeRecording()
-            await reload(preserve: true)
-        } catch { self.error = error.localizedDescription }
-    }
-
     private func cancelNavigation() {
         scrubTask?.cancel(); scrubTask = nil
         pendingScrubDate = nil
@@ -658,14 +671,52 @@ final class AppModel: ObservableObject {
         catch { self.error = error.localizedDescription }
     }
 
-    func deleteSelected() async {
-        guard let selected = selection else { return }
+    /// Delete the exact memory shown by the confirmation, even if the user has since navigated.
+    func deleteConfirmed(_ target: Moment) async {
+        let navigation = navigationGeneration
+        let anchor = timelineDate ?? target.timestamp
         do {
+            let isRecording = target.kind == "meeting"
             // A deleted screen must not live on inside a shared archive movie.
-            try await store.delete(ids: [selected.id], purgeArchivedFrames: true)
-            selection = nil
-            if selected.archivedFrame != nil { archiveRequested = true }
-            await reload()
+            try await store.delete(ids: [target.id], purgeArchivedFrames: !isRecording)
+            if !isRecording { archiveRequested = true }
+            // Invalidate reads of the old selection, but don't cancel a newer explicit jump.
+            if navigation == navigationGeneration { timelineGeneration = UUID() }
+            cancelQuickMatches()
+            if moments.contains(where: { $0.id == target.id }) { moments.removeAll { $0.id == target.id } }
+            if matchingMoments.contains(where: { $0.id == target.id }) { matchingMoments.removeAll { $0.id == target.id } }
+            if let matches = aiMatches, matches.contains(where: { $0.id == target.id }) {
+                aiMatches = matches.filter { $0.id != target.id }
+            }
+            if openRecording?.id == target.id { closeRecording() }
+            if selection?.id == target.id {
+                if navigation == navigationGeneration {
+                    let replacement: Moment?
+                    do {
+                        replacement = try await store.nearest(to: anchor)
+                    } catch {
+                        if navigation == navigationGeneration, selection?.id == target.id {
+                            selection = nil
+                            self.error = "The memory was deleted, but nearby memories could not be loaded: \(error.localizedDescription)"
+                        }
+                        return
+                    }
+                    if navigation == navigationGeneration, selection?.id == target.id {
+                        if let replacement {
+                            await showMoment(replacement, generation: navigation)
+                        } else {
+                            selection = nil; timelineDate = nil
+                            timelineAxis = MemoryTimelineAxis(entries: [])
+                        }
+                    }
+                }
+                // A separate navigation may still be loading; don't send it to Latest.
+                if selection?.id == target.id {
+                    selection = nil
+                    return
+                }
+            }
+            if navigation == navigationGeneration { await reload(preserve: true) }
         } catch { self.error = error.localizedDescription }
     }
 
@@ -1321,22 +1372,52 @@ final class AppModel: ObservableObject {
     }
 
     func importImages() async {
+        guard !busy else { return }
+        busy = true; defer { busy = false }
         let panel = NSOpenPanel(); panel.allowedContentTypes = [.image]; panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
-        busy = true; defer { busy = false }
-        do {
-            for url in panel.urls {
-                let imported = try await ImageImporter.shared.importFile(url, root: root, cipher: cipher)
-                try await store.insert(imported.moment, textRead: imported.textRead)
-            }
-            dayFilter = nil; search = ""; await reload()
-        } catch { self.error = error.localizedDescription }
+        let report = await ImageImporter.shared.importBatch(panel.urls, root: root, cipher: cipher) { [store] moment, textRead in
+            try Task.checkCancellation()
+            try await store.insert(moment, textRead: textRead)
+        }
+        if report.imported > 0 {
+            dayFilter = nil; search = ""
+            // Saved rows are visible even when cancellation stops the rest of the batch.
+            let refresh = Task { await reload() }
+            await refresh.value
+        }
+        if let notice = report.notice { error = notice }
     }
 
-    func exportLibrary() async {
-        let panel = NSSavePanel(); panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = "Reprise-memories.json"
+    var searchExportScope: MemoryExportScope? {
+        guard searchPresented, !asking else { return nil }
+        if let aiMatches {
+            return aiMatches.isEmpty ? nil : .supporting(aiMatches.map(\.id))
+        }
+        guard searchTurns.isEmpty,
+              !search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+               || appFilter != nil || dayFilter != nil || mode == "meetings" else { return nil }
+        return .matching(searchQuery)
+    }
+
+    func exportMemories(_ scope: MemoryExportScope) async {
+        let panel = NSSavePanel()
+        panel.allowedContentTypes = [.json]
+        panel.nameFieldStringValue = scope.fileLabel
+        panel.message = "The exported JSON is not encrypted. Choose where to save it."
+        panel.prompt = "Export"
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        do { try await store.export(to: url, query: query) } catch { self.error = error.localizedDescription }
+        do { try await writeMemoryExport(to: url, scope: scope) }
+        catch is CancellationError { }
+        catch { self.error = error.localizedDescription }
+    }
+
+    func writeMemoryExport(to url: URL, scope: MemoryExportScope) async throws {
+        switch scope {
+        case .library: try await store.export(to: url, query: MomentQuery())
+        case .matching(let query): try await store.export(to: url, query: query)
+        case .supporting(let ids): try await store.export(to: url, ids: ids)
+        }
     }
 
     /// The library key from the login keychain, created on first use. A library that is already
@@ -1568,29 +1649,5 @@ final class AppModel: ObservableObject {
         refreshDisplayedMedia(affected: Set(moved.keys), updating: located)
         if let updated = try? await store.stats() { stats = updated }
         return backlog
-    }
-}
-
-actor ImageImporter {
-    static let shared = ImageImporter()
-    /// A picture whose text cannot be read now is saved without it, and its text is read in the background.
-    func importFile(_ url: URL, root: URL, cipher: VaultCipher) async throws -> (moment: Moment, textRead: Bool) {
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceThumbnailMaxPixelSize: 2400, kCGImageSourceCreateThumbnailWithTransform: true] as CFDictionary) else {
-            throw CocoaError(.fileReadCorruptFile)
-        }
-        let id = UUID().uuidString; let relative = "imports/\(id).jpg"
-        let destination = root.appendingPathComponent(relative)
-        try FileManager.default.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let encoded = NSMutableData()
-        guard let encoder = CGImageDestinationCreateWithData(encoded as CFMutableData, UTType.jpeg.identifier as CFString, 1, nil) else { throw CocoaError(.fileWriteUnknown) }
-        CGImageDestinationAddImage(encoder, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
-        guard CGImageDestinationFinalize(encoder) else { throw CocoaError(.fileWriteUnknown) }
-        try cipher.write(encoded as Data, to: destination)
-        let text = try? await CaptureImageProcessor.shared.recognizeText(in: image, languages: ["en-US", "ko-KR"],
-                                                                         textScaleLimit: max(image.width, image.height))
-        let attributes = try url.resourceValues(forKeys: [.contentModificationDateKey])
-        let size = (try FileManager.default.attributesOfItem(atPath: destination.path)[.size] as? NSNumber)?.int64Value ?? 0
-        return (Moment(id: id, timestamp: attributes.contentModificationDate ?? Date(), appName: "Imported", windowTitle: url.lastPathComponent, text: text ?? "", imagePath: relative, thumbnailPath: relative, byteCount: size), text != nil)
     }
 }
