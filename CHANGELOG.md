@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.0-alpha.17
+
+- **A deleted screen leaves the movie.** A movie written while one of its screens was deleted is rewritten without that screen on the next cleanup. If one movie cannot be rewritten, the cleanup goes on to the next.
+- **Another recording opens at the chosen point.** Choosing a point in a recording while another is open starts there, and that point stays when the recording before it was still loading.
+- **Quitting waits while a recording is saved.** A stop that arrives during the save waits until the audio is sealed and indexed, or has failed.
+- **The recovery key works for a library opened through a link.**
+- **Search keeps numbers like 24/7.** A number that is not a date stays a text search, and parts of the day follow the clock on a day it changes.
+- **An excluded app matches whatever the case of its bundle ID.**
+- **A silent Codex stops at the sign-in time limit.**
+- **A screen that cannot be read clears its picture.** The previous screen no longer stays up under the new one.
+- **Speaker clips stay inside the audio they are cut from.**
+- **An answer that was stopped stays marked as stopped.**
+- **Stopping a meeting that was not saved says so.**
+
 ## 0.9.0-alpha.16
 
 - **Captions follow a new microphone.** When the caption input changes, Reprise opens that input and keeps listening. If it cannot open the input, it says why instead of going quiet.
