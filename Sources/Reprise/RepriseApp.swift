@@ -81,7 +81,7 @@ struct RepriseApp: App {
                 Button("Forward 30 Seconds") { model.skip(-1) }.keyboardShortcut(.rightArrow, modifiers: [.command])
                 Button("Previous Frame") { model.step(1) }.keyboardShortcut(.leftArrow, modifiers: [.option])
                 Button("Next Frame") { model.step(-1) }.keyboardShortcut(.rightArrow, modifiers: [.option])
-                Button("Latest") { Task { model.dayFilter = nil; await model.reload() } }.keyboardShortcut("l", modifiers: [.command, .shift])
+                Button("Latest") { Task { await model.showLatest() } }.keyboardShortcut("l", modifiers: [.command, .shift])
             }
             CommandMenu("Audio") { AudioMenuItems(model: model, meeting: model.meeting, captions: model.captions, assistant: model.assistant) }
         }

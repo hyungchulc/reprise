@@ -149,7 +149,7 @@ final class MeetingAssistant: ObservableObject {
     private var codexPath: String?
     private var provider: () -> AIProviderConfiguration = { AIProviderConfiguration() }
     private var openAI: RealtimeAnswers?
-    private let hub = MCPToolHub()
+    private var hub: MCPToolHub?
     private var web = WebSearch.Tools()
     /// The route web searches take this meeting, or nil when none is set up or searching is off.
     private var webRoute: WebSearchRoute?
@@ -239,10 +239,7 @@ final class MeetingAssistant: ObservableObject {
 
     /// Stops listening and answering, and leaves the conversation as it is.
     private func halt() {
-        toolsTask?.cancel(); toolsTask = nil
-        mcpTools = [:]
-        let hub = hub
-        Task { await hub.disconnectAll() }
+        disconnectTools()
         speech.values.forEach { $0.stop() }
         answering?.cancel(); answering = nil; _ = questions.takePending()
         autoAnswering?.cancel(); autoAnswering = nil
@@ -597,23 +594,35 @@ final class MeetingAssistant: ObservableObject {
                 description: "Searches the web and returns a short answer with the pages it comes from. It takes about ten seconds\(route == .codex || route == .claude ? "" : " or less").",
                 parameters: Self.webTool) { [weak self] arguments in await self?.searchWeb(arguments) ?? "Web search is unavailable." })
         }
-        for (function, entry) in mcpTools.sorted(by: { $0.key < $1.key }) {
-            let about = "\(entry.serverName): \(entry.tool.description)"
-            tools.append(RealtimeAnswers.Tool(name: function, description: String(about.prefix(1_000)), parameters: entry.tool.inputSchema) { [weak self] arguments in
-                await self?.useTool(function, arguments) ?? "The tool is unavailable."
-            })
+        if let hub {
+            for (function, entry) in mcpTools.sorted(by: { $0.key < $1.key }) {
+                let about = "\(entry.serverName): \(entry.tool.description)"
+                tools.append(RealtimeAnswers.Tool(name: function, description: String(about.prefix(1_000)), parameters: entry.tool.inputSchema) { [weak self, weak hub] arguments in
+                    guard let hub else { return "This tool is no longer available." }
+                    return await self?.useTool(function, arguments, on: hub) ?? "The tool is unavailable."
+                })
+            }
         }
         return tools
     }
 
+    private func disconnectTools() {
+        toolsTask?.cancel()
+        toolsTask = nil
+        mcpTools = [:]
+        let previous = hub
+        hub = nil
+        if let previous { Task { await previous.disconnectAll() } }
+    }
+
     /// Connects the enabled MCP servers and gives the answer session the tools that are on.
     private func connectTools() {
-        toolsTask?.cancel()
-        mcpTools = [:]
+        disconnectTools()
         let servers = preferences.answers == .provider ? [] : preferences.servers.filter(\.enabled)
-        let hub = hub, secrets = secrets
+        // An old refresh or stop can only disconnect its own connections, even for the same server ID.
+        let hub = MCPToolHub(), secrets = secrets
+        self.hub = hub
         toolsTask = Task { [weak self] in
-            await hub.disconnectAll()
             var connected: [(server: MCPServerSetting, tools: [MCPToolInfo])] = []
             var failures: [String] = []
             await withTaskGroup(of: (MCPServerSetting, [MCPToolInfo]?, String?).self) { group in
@@ -627,7 +636,10 @@ final class MeetingAssistant: ObservableObject {
                     if let tools { connected.append((server, tools)) } else if let failure { failures.append(failure) }
                 }
             }
-            guard let self, !Task.isCancelled else { return }
+            guard let self, self.hub === hub, !Task.isCancelled else {
+                await hub.disconnectAll()
+                return
+            }
             var named: [String: (server: UUID, serverName: String, tool: MCPToolInfo)] = [:]
             for (server, tools) in connected.sorted(by: { $0.server.name < $1.server.name }) {
                 for tool in tools where server.allows(tool) {
@@ -785,8 +797,8 @@ final class MeetingAssistant: ObservableObject {
         }
     }
 
-    private func useTool(_ function: String, _ arguments: String) async -> String {
-        guard let entry = mcpTools[function] else { return "This tool is no longer available." }
+    private func useTool(_ function: String, _ arguments: String, on hub: MCPToolHub) async -> String {
+        guard self.hub === hub, let entry = mcpTools[function] else { return "This tool is no longer available." }
         do { return try await hub.call(entry.server, tool: entry.tool.name, arguments: arguments) }
         catch { return "The tool failed: \(error.localizedDescription)" }
     }

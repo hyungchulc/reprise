@@ -61,11 +61,19 @@ public actor MCPToolHub {
     }
     private var connections: [UUID: Connection] = [:]
 
-    public init() {}
+    private let beforePublishing: (@Sendable () async -> Void)?
+
+    public init() { beforePublishing = nil }
+
+    init(beforePublishing: @escaping @Sendable () async -> Void) {
+        self.beforePublishing = beforePublishing
+    }
 
     /// Connects to a server, replacing an earlier connection to it, and lists its tools.
     public func connect(_ server: MCPServerSetting, secrets: MCPServerSecrets, timeout: Double = 30) async throws -> [MCPToolInfo] {
+        try Task.checkCancellation()
         await disconnect(server.id)
+        try Task.checkCancellation()
         let client = Client(name: "Reprise", version: "1")
         var process: Process?
         var errors: MCPErrorLog?
@@ -98,6 +106,8 @@ public actor MCPToolHub {
                 } while cursor != nil && tools.count < 500
                 return tools
             }
+            await beforePublishing?()
+            try Task.checkCancellation()
             connections[server.id] = Connection(client: client, process: process, errors: errors)
             let encoder = JSONEncoder()
             encoder.outputFormatting = .sortedKeys
@@ -109,6 +119,7 @@ public actor MCPToolHub {
         } catch {
             await client.disconnect()
             Self.stop(process)
+            try Task.checkCancellation()
             let detail = errors?.last.map { " \($0)" } ?? ""
             if let failure = error as? MCPToolFailure { throw MCPToolFailure(failure.message + detail) }
             throw MCPToolFailure("\(server.name) could not start: \(error.localizedDescription)\(detail)")

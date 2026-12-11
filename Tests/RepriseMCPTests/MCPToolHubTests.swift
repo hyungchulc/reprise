@@ -23,6 +23,38 @@ final class MCPToolHubTests: XCTestCase {
         XCTAssertFalse(server.allows(reader))
     }
 
+    /// The handshake completed, but its owner cancelled before the connection was published.
+    func testCancelledDiscoveryDoesNotPublishAConnection() async throws {
+        let helper = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("RepriseMCP")
+        XCTAssertTrue(FileManager.default.isExecutableFile(atPath: helper.path))
+        let vault = FileManager.default.temporaryDirectory.appendingPathComponent("reprise-hub-test-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: vault) }
+        let discovered = expectation(description: "The helper listed its tools")
+        let hub = MCPToolHub(beforePublishing: {
+            discovered.fulfill()
+            // Cooperate with cancellation, but return normally as a completed listTools can.
+            while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(5)) }
+        })
+        let server = MCPServerSetting(name: "Helper", command: "'\(helper.path)' --vault '\(vault.path)'")
+        let connection = Task { try await hub.connect(server, secrets: MCPServerSecrets()) }
+        await fulfillment(of: [discovered], timeout: 5)
+        connection.cancel()
+        do {
+            _ = try await connection.value
+            XCTFail("A cancelled discovery published its tools")
+        } catch is CancellationError {
+            // Expected.
+        }
+        do {
+            _ = try await hub.call(server.id, tool: "reprise_library_status", arguments: "{}", timeout: 1)
+            XCTFail("A cancelled connection remained available")
+        } catch let failure as MCPToolFailure {
+            XCTAssertEqual(failure.message, "The server is not connected.")
+        }
+        await hub.disconnectAll()
+    }
+
     /// Starts the helper with an empty vault, lists its tools, calls one and stops it.
     func testConnectsListsCallsAndStopsACommandServer() async throws {
         let helper = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("RepriseMCP")
