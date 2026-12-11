@@ -51,8 +51,8 @@ final class CaptionWindowController {
     }
 
     private func place(_ style: CaptionPreferences) {
-        guard let panel, !panel.isMoving else { return }
-        let screen = screen(for: style)
+        // No screen is attached for a moment while displays change or the Mac wakes.
+        guard let panel, !panel.isMoving, let screen = self.screen(for: style) else { return }
         let visible = screen.visibleFrame
         let width = min(visible.width * 0.84, 1_280)
         let height = style.textSize * 1.35 * Double(style.lines) + (style.showOriginal ? style.textSize * 0.9 : 0) + 76
@@ -70,10 +70,10 @@ final class CaptionWindowController {
     }
 
     /// The screen the captions were moved to, else the one in use.
-    private func screen(for style: CaptionPreferences) -> NSScreen {
+    private func screen(for style: CaptionPreferences) -> NSScreen? {
         if style.position == .custom, let center = style.center, center.count == 2,
            let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: center[0], y: center[1])) }) { return screen }
-        return NSScreen.main ?? NSScreen.screens[0]
+        return NSScreen.main ?? NSScreen.screens.first
     }
 }
 
