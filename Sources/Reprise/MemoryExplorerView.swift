@@ -152,8 +152,11 @@ struct MemoryExplorerView: View {
             if !expanded, model.searchOnly { NotificationCenter.default.post(name: .repriseCloseMemory, object: nil) }
         }
         .task(id: model.openRecording?.id) {
-            await audio.load(moment: model.openRecording, root: model.root, cipher: model.cipher)
-            if let offset = model.recordingOffset { audio.seek(to: offset); model.recordingOffset = nil }
+            // The position is given only to the recording that is open when its load ends, so a
+            // load that was overtaken cannot use up the position chosen for the one after it.
+            await audio.open(model.openRecording, root: model.root, cipher: model.cipher,
+                             waiting: { model.openRecording?.id == $0 ? model.recordingOffset : nil },
+                             used: { model.recordingOffset = nil })
         }
     }
 
