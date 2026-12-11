@@ -76,6 +76,9 @@ public enum ChatGPTSignIn {
                 throw Failure.unavailable("Codex ended before answering.")
             }
             group.addTask {
+                // The reader waits on Codex's output and ends only when that closes, so a silent
+                // Codex is stopped here, on the time limit or when the caller gives up.
+                defer { if process.isRunning { process.terminate() } }
                 try await Task.sleep(for: .seconds(timeout))
                 throw Failure.unavailable("Codex did not answer in time.")
             }
