@@ -694,12 +694,10 @@ final class MeetingAssistant: ObservableObject {
         } catch is CancellationError {
             return true
         } catch {
-            if fallBack, self.answers.first(where: { $0.id == id })?.text.isEmpty != false {
-                // The session is gone; the next question tries OpenAI again.
-                self.openAI = nil
-                return false
-            }
-            self.openAI = nil
+            // The session is let go and closed, so a failed one leaves no connection open; the next question tries OpenAI again.
+            if self.openAI === openAI { self.openAI = nil }
+            Task { await openAI.close() }
+            if fallBack, self.answers.first(where: { $0.id == id })?.text.isEmpty != false { return false }
             update(id) { $0.state = .failed(error.localizedDescription) }
             return true
         }
