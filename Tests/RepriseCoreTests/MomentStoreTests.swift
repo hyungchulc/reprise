@@ -10,6 +10,22 @@ final class MomentStoreTests: XCTestCase {
         return root
     }
 
+    /// When mixing fails, a meeting keeps the others' audio in a file of its own. Deleting the meeting removes that too.
+    func testDeletingAMeetingRemovesTheSystemAudioKeptBesideIt() async throws {
+        let root = try temporaryRoot()
+        let store = try MomentStore(root: root, keys: testKeys)
+        let meetings = root.appendingPathComponent("meetings")
+        try FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
+        for name in ["one.mic.m4a", "one.system.m4a", "two.m4a", "two.system.m4a"] {
+            try Data("audio".utf8).write(to: meetings.appendingPathComponent(name))
+        }
+        try await store.insert(Moment(id: "one", appName: "Meeting", videoPath: "meetings/one.mic.m4a", kind: "meeting"))
+        try await store.insert(Moment(id: "two", appName: "Meeting", videoPath: "meetings/two.m4a", kind: "meeting"))
+        try await store.delete(ids: ["one"])
+        let left = try FileManager.default.contentsOfDirectory(atPath: meetings.path).sorted()
+        XCTAssertEqual(left, ["two.m4a", "two.system.m4a"], "Only the deleted meeting's own files go")
+    }
+
     func testPersistenceTimeRangeReopeningAndBookmarkCache() async throws {
         let root = try temporaryRoot()
         let store = try MomentStore(root: root, keys: testKeys)
