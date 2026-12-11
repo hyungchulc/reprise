@@ -1011,10 +1011,12 @@ enum AIProcessRunner {
         let inFD = stdin.fileHandleForWriting.fileDescriptor
         for fd in [outFD, errFD, inFD] { _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK) }
         let noSignal: Int32 = 1
-        _ = fcntl(inFD, F_SETNOSIGPIPE, noSignal)
+        // Without the guard, writing to a tool that stopped reading would end Reprise, so nothing is
+        // written and the tool is stopped.
+        let guarded = fcntl(inFD, F_SETNOSIGPIPE, noSignal) != -1
         var collected = Data(), errorOutput = Data(), errorBytes = 0, written = 0
         var inputClosed = false, outEOF = false, errEOF = false
-        var failure: AIProviderError?
+        var failure: AIProviderError? = guarded ? nil : .launchFailed
         let start = ProcessInfo.processInfo.systemUptime
         var stopAt: Double?, childIDs = Set<Int32>()
         var buffer = [UInt8](repeating: 0, count: 8192)
