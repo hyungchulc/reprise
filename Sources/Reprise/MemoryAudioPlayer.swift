@@ -82,6 +82,17 @@ final class MemoryAudioPlayer: ObservableObject {
         }
     }
 
+    /// Loads `moment`, then moves it to the position `waiting` gives for its ID and calls `used`.
+    /// A load that another recording overtook takes no position: the one that is waiting was chosen
+    /// for the recording that is opening now.
+    func open(_ moment: Moment?, root: URL, cipher: VaultCipher,
+              waiting: (String) -> TimeInterval?, used: () -> Void) async {
+        await load(moment: moment, root: root, cipher: cipher)
+        guard !Task.isCancelled, let id = moment?.id, let offset = waiting(id),
+              seek(to: offset, inRecording: id) else { return }
+        used()
+    }
+
     func togglePlayback() {
         guard canPlay else { return }
         if isPlaying { pause() }
