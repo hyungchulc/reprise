@@ -83,4 +83,42 @@ final class MCPToolHubTests: XCTestCase {
             XCTAssertTrue(error.localizedDescription.contains("was not found"))
         }
     }
+
+    /// A server that stopped reading fails the call. Writing to it must not end Reprise with SIGPIPE.
+    func testACallToAServerThatStoppedReadingFails() async throws {
+        let helper = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("RepriseMCP")
+        guard FileManager.default.isExecutableFile(atPath: helper.path) else { throw XCTSkip("Build the RepriseMCP helper first.") }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("reprise-hub-pipe-\(UUID().uuidString)")
+        let vault = folder.appendingPathComponent("vault")
+        try FileManager.default.createDirectory(at: vault, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // A relay hands the hub's requests to the helper. Once the relay is stopped nobody reads them, while
+        // the server's output stays open for a while, so the hub cannot tell the server is gone before it writes.
+        let script = folder.appendingPathComponent("server.sh"), relay = folder.appendingPathComponent("relay.pid")
+        try """
+        exec 3<&0 </dev/null
+        /bin/sh -c 'echo $$ > "$0"; exec /bin/cat' "$1" <&3 3<&- | "$2" --vault "$3" 3<&- | { /bin/cat; /bin/sleep 8; } 3<&- &
+        exec 3<&-
+        wait
+
+        """.write(to: script, atomically: true, encoding: .utf8)
+        let hub = MCPToolHub()
+        let server = MCPServerSetting(name: "Relayed", command: "/bin/sh '\(script.path)' '\(relay.path)' '\(helper.path)' '\(vault.path)'")
+        let tools = try await hub.connect(server, secrets: MCPServerSecrets())
+        let tool = try XCTUnwrap(tools.first { $0.name == "reprise_library_status" } ?? tools.first)
+        _ = try await hub.call(server.id, tool: tool.name, arguments: "{}")
+        let written = try String(contentsOf: relay, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let pid = try XCTUnwrap(Int32(written))
+        kill(pid, SIGKILL)
+        var waited = 0
+        while kill(pid, 0) == 0, waited < 300 {
+            try await Task.sleep(for: .milliseconds(10))
+            waited += 1
+        }
+        do {
+            _ = try await hub.call(server.id, tool: tool.name, arguments: "{}", timeout: 4)
+            XCTFail("A server that stopped reading answered")
+        } catch {}
+        await hub.disconnectAll()
+    }
 }
