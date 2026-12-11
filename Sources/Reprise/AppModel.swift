@@ -1297,7 +1297,8 @@ final class AppModel: ObservableObject {
             defer { if answerGeneration == token { asking = false; pendingQuestion = nil } }
             do {
                 let result = try await MemorySearch(store: store, client: ai).search(question: input, configuration: config, filter: filter, timeZone: timeZone, conversation: previousTurns)
-                for entry in result.usage { try await store.recordUsage(entry) }
+                // Usage is bookkeeping; failing to save it does not take the answer away.
+                for entry in result.usage { try? await store.recordUsage(entry) }
                 guard !Task.isCancelled, answerGeneration == token else { return }
                 response = result.response; aiMatches = result.moments
                 searchTurns = Array((previousTurns + [MemorySearchTurn(question: input, response: result.response)]).suffix(12))
@@ -1305,7 +1306,7 @@ final class AppModel: ObservableObject {
                 searchHistory.record(rootQuery, result: SavedSearchResult(response: result.response, moments: result.moments,
                     appName: filter.appName, kind: filter.kind, day: savedDay, turns: searchTurns))
                 saveSearchHistory()
-                usages = try await store.usage(since: calendar.date(byAdding: .day, value: -30, to: Date()))
+                usages = (try? await store.usage(since: calendar.date(byAdding: .day, value: -30, to: Date()))) ?? usages
             } catch {
                 if !Task.isCancelled, answerGeneration == token, search.isEmpty { setSearchDraft(input) }
                 if let failure = error as? MemorySearchFailure {
