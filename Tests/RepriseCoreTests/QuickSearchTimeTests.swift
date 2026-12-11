@@ -44,6 +44,20 @@ final class QuickSearchTimeTests: XCTestCase {
         for text in ["회의", "budget forecast", "점심 메뉴", "good morning", "13일", ""] { XCTAssertNil(parse(text), text) }
     }
 
+    func testNumbersThatAreNotDatesStayTextSearches() {
+        for text in ["24/7", "24/7 지원", "16/9", "13/5", "0/5", "2026-13-05", "13월 5일"] { XCTAssertNil(parse(text), text) }
+        XCTAssertEqual(parse("12/25")?.interval.start, day(12, 25, year: 2025))
+        XCTAssertEqual(parse("2026-10-13")?.interval.start, day(10, 13))
+    }
+
+    func testPartsOfTheDayFollowTheClockOnDaysItChanges() {
+        // Clocks in Stockholm went back an hour on 25 October 2026 and forward on 29 March 2026.
+        let evening = QuickSearchTime.parse("어제 저녁", now: day(10, 26, 10), calendar: calendar)
+        XCTAssertEqual(evening?.interval, DateInterval(start: day(10, 25, 17), end: day(10, 25, 22)))
+        let morning = QuickSearchTime.parse("어제 아침", now: day(3, 30, 10), calendar: calendar)
+        XCTAssertEqual(morning?.interval, DateInterval(start: day(3, 29, 6), end: day(3, 29, 11)))
+    }
+
     func testModelFamiliesGroupThinkingLevels() {
         let options = [("gpt-5.3-codex", "GPT-5.3 Codex"), ("gpt-5.3-codex-high", "GPT-5.3 Codex High"),
                        ("gpt-5.3-codex-low-fast", "GPT-5.3 Codex Low Fast"), ("gpt-5.3-codex-fast", "GPT-5.3 Codex Fast"),
