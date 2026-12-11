@@ -68,6 +68,27 @@ final class WebSearchTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "x-goog-api-key"), "k")
     }
 
+    /// A cited page opens with a click, so only web addresses are kept, from every route.
+    func testOnlyWebAddressesAreKeptAsPages() throws {
+        XCTAssertNil(WebSearch.page(title: "Files", url: "file:///etc/hosts"))
+        XCTAssertNil(WebSearch.page(title: "Script", url: "javascript:alert(1)"))
+        XCTAssertNil(WebSearch.page(title: "Lookalike", url: "httpx://example.com"))
+        XCTAssertNil(WebSearch.page(title: nil, url: nil))
+        XCTAssertEqual(WebSearch.page(title: nil, url: "HTTPS://Example.com/a")?.title, "HTTPS://Example.com/a")
+        let openAI = try WebSearch.apiResult(.openAIAPI, object("""
+        {"output":[{"type":"message","content":[{"type":"output_text","text":"Done.","annotations":[{"type":"url_citation","url":"file:///Applications/Calculator.app","title":"App"},{"type":"url_citation","url":"https://ok.example","title":"Ok"}]}]}]}
+        """))
+        XCTAssertEqual(openAI.sources.map(\.url), ["https://ok.example"])
+        let anthropic = try WebSearch.apiResult(.anthropicAPI, object("""
+        {"content":[{"type":"text","text":"Done.","citations":[{"type":"web_search_result_location","url":"smb://server/share","title":"Share"}]}]}
+        """))
+        XCTAssertTrue(anthropic.sources.isEmpty)
+        let gemini = try WebSearch.apiResult(.geminiAPI, object("""
+        {"candidates":[{"content":{"parts":[{"text":"Done."}]},"groundingMetadata":{"groundingChunks":[{"web":{"uri":"x-apple.systempreferences:com.apple.preference.security","title":"Settings"}},{"web":{"uri":"http://plain.example","title":"Plain"}}]}}]}
+        """))
+        XCTAssertEqual(gemini.sources.map(\.url), ["http://plain.example"])
+    }
+
     /// Searches the web through the CLIs installed here, with their own sign-ins.
     func testCLIsSearchTheWebWhenRequested() async throws {
         guard let wanted = ProcessInfo.processInfo.environment["REPRISE_TEST_WEB"] else { throw XCTSkip("Set REPRISE_TEST_WEB=codex,claude to search the web.") }
