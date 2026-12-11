@@ -681,12 +681,15 @@ public actor MomentStore {
                 try run("DELETE FROM moments WHERE id=?", [.text(id)])
             }
             media = try media.filter { try !isReferenced($0) }
-            for movie in movies where !media.contains(movie) {
-                try run("INSERT OR IGNORE INTO archive_purges(path,requested) VALUES(?,?)", [.text(movie), .real(Date().timeIntervalSince1970)])
-            }
+            for movie in movies where !media.contains(movie) { try requestPurge(of: movie) }
         }
         for id in ids { forget(id) }
         for path in media { removeMedia(path) }
+    }
+
+    /// Queues an archive movie for re-encoding with only the frames memories still point at.
+    private func requestPurge(of movie: String) throws {
+        try run("INSERT OR IGNORE INTO archive_purges(path,requested) VALUES(?,?)", [.text(movie), .real(Date().timeIntervalSince1970)])
     }
 
     public struct ArchiveEntry: Sendable {
@@ -738,6 +741,8 @@ public actor MomentStore {
                 if sqlite3_changes(database) > 0 { archived.append(entry.id); released.insert(entry.imagePath) }
             }
             released = try released.filter { try !isReferenced($0) }
+            // A screen deleted while the movie was encoding is inside it with no row left to say so.
+            if !archived.isEmpty, archived.count < entries.count { try requestPurge(of: movie) }
         }
         for id in archived { forget(id) }
         for path in released { removeMedia(path) }
@@ -772,6 +777,8 @@ public actor MomentStore {
                             [.text(replacement), .real(move.to), .integer(max(0, move.byteCount)), .text(move.id), .text(oldPath), .real(move.from)])
                     if sqlite3_changes(database) > 0 { moved.append(move.id) }
                 }
+                // A screen deleted during the re-encode is in the new movie too; purge that one next.
+                if !moved.isEmpty, moved.count < moves.count { try requestPurge(of: replacement) }
                 try run("INSERT OR IGNORE INTO archive_compact(path) SELECT ? WHERE ? OR EXISTS (SELECT 1 FROM archive_compact WHERE path=?)",
                         [.text(replacement), .integer(compact ? 1 : 0), .text(oldPath)])
             }
