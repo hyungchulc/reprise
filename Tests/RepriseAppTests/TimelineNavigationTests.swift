@@ -157,6 +157,19 @@ final class TimelineNavigationTests: XCTestCase {
         XCTAssertEqual(loader.loadedKey, "")
     }
 
+    @MainActor func testScreenThatCannotBeReadDoesNotKeepShowingTheOneBeforeIt() async throws {
+        let loader = MemoryImageLoader { url, _, _ in
+            url.lastPathComponent == "missing" ? nil : NSImage(size: NSSize(width: 2, height: 2))
+        }
+        defer { loader.cancel() }
+        loader.request(key: "shown", url: URL(fileURLWithPath: "/shown"), maxPixels: 4000, keepsPreviousImage: true)
+        try await settle { loader.loadedKey == "shown" }
+        XCTAssertNotNil(loader.image)
+        loader.request(key: "missing", url: URL(fileURLWithPath: "/missing"), maxPixels: 4000, keepsPreviousImage: true)
+        try await settle { loader.image == nil }
+        XCTAssertEqual(loader.loadedKey, "")
+    }
+
     /// Latest memory lands on the newest screen from far back and clears the search and filters.
     @MainActor func testLatestShowsTheNewestScreenFromAnOlderWindow() async throws {
         let root = temporaryRoot()
