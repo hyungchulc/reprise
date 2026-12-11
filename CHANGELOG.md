@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.9.0-alpha.16
+
+- **Captions follow a new microphone.** When the caption input changes, Reprise opens that input and keeps listening. If it cannot open the input, it says why instead of going quiet.
+- **An interrupted transcription does not leave an unencrypted copy.** The work folder is removed once it is an hour old and nothing is using it. The recording stays.
+- **A CLI provider fails closed when its pipe guard cannot be set.** The request ends as a failure instead of running without the guard.
+- **The tool server names the same version as the app.** RepriseMCP reports the app version, and the check rejects a mismatch.
+
 ## 0.9.0-alpha.15
 
 - **The overlay opens on the newest screen.** Opening the full overlay reads the newest saved
