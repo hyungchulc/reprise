@@ -70,6 +70,15 @@ final class MCPToolHubTests: XCTestCase {
         let status = try XCTUnwrap(tools.first { $0.name == "reprise_library_status" } ?? tools.first)
         let answer = try await hub.call(server.id, tool: status.name, arguments: "{}")
         XCTAssertFalse(answer.isEmpty)
+        // Arguments that were cut off must not run the tool as if none had been given.
+        do {
+            _ = try await hub.call(server.id, tool: status.name, arguments: #"{"limit": 1"#)
+            XCTFail("A call with cut-off arguments ran the tool")
+        } catch let failure as MCPToolFailure {
+            XCTAssertTrue(failure.message.contains("not complete JSON"), failure.message)
+        }
+        let bare = try await hub.call(server.id, tool: status.name, arguments: " ")
+        XCTAssertFalse(bare.isEmpty, "No arguments at all is still a call without arguments")
         await hub.disconnectAll()
         do {
             _ = try await hub.call(server.id, tool: status.name, arguments: "{}")
