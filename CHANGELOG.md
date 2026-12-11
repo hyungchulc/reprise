@@ -1,5 +1,43 @@
 # Changelog
 
+## 0.9.0-alpha.15
+
+- **The overlay opens on the newest screen.** Opening the full overlay reads the newest saved
+  screen before it counts the library. A refresh in the background keeps the place on the
+  timeline, Search Only no longer moves it, and a notification or citation still opens its
+  own memory. A newer meeting no longer stops Latest from following new screens, and an
+  empty library says how to start saving screens.
+- **Search keeps up with typing.** Changing the words or the filters drops the lookup that
+  was running, and results that arrive after search is closed are ignored.
+- **Export says what it exports.** Export All Memories exports the whole library. Export
+  Matching Memories and Export Supporting Memories export the local matches and the memories
+  behind an AI answer, and no more than those. The save dialog says that the JSON is not
+  encrypted, and only the account that saved the file can read it.
+- **Delete removes the memory it asked about.** The confirmation keeps the exact memory.
+  After an older screen is deleted the timeline stays near that time; it used to jump to
+  the newest screen.
+- **An import goes on past a damaged image.** One image that cannot be read or saved no
+  longer stops the rest, and the result says how many of the chosen images were imported.
+- **Recordings seek from the keyboard.** A step made with the keyboard or with VoiceOver
+  seeks at once. A drag still seeks once, when it is let go.
+- **The lists of excluded apps and private title words keep their line breaks.** The editor
+  in Settings used to drop them.
+- **The assistant marks a question answered only when it was.** A heard question that the
+  queue set aside or replaced stays open.
+- **Tool servers follow their settings.** Editing an MCP server clears the tools of the old
+  connection, closing a connection check cancels it and disconnects, and a refresh that was
+  cancelled no longer leaves its connection behind.
+- **A tool server that stops reading no longer ends Reprise.** A call to an MCP command
+  server that had stopped reading closed the whole app, with no error and no crash report.
+  The call now fails with an error and Reprise keeps running.
+- **Smaller fixes.** A prompt cancelled while it waits behind another answer passes its turn
+  on. Only http and https addresses are kept as cited pages. A failed OpenAI answer session
+  is closed. Captions and the assistant window are not placed while no screen is attached.
+  A search answer stays when its usage cannot be saved.
+- **RepriseMCP no longer crashes while it shuts down.** It ran its exit-time cleanup while a
+  worker thread was still closing the library. It now leaves at once; it opens the library
+  read-only, so nothing needs saving.
+
 ## 0.9.0-alpha.14
 
 - **The meeting assistant waits for the others to finish asking.** It used to answer the
