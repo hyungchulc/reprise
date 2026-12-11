@@ -36,8 +36,7 @@ final class AssistantPanelController: NSObject, NSWindowDelegate {
             panel.delegate = self
             let model = model
             panel.contentView = NSHostingView(rootView: AssistantView(model: model, assistant: model.assistant))
-            if !panel.setFrameUsingName("RepriseMeetingAssistant") {
-                let visible = (NSScreen.main ?? NSScreen.screens[0]).visibleFrame
+            if !panel.setFrameUsingName("RepriseMeetingAssistant"), let visible = (NSScreen.main ?? NSScreen.screens.first)?.visibleFrame {
                 panel.setFrameOrigin(NSPoint(x: visible.maxX - 380 - 16, y: visible.maxY - 560 - 16))
             }
             panel.setFrameAutosaveName("RepriseMeetingAssistant")
