@@ -45,6 +45,32 @@ final class MemoryAudioTests: XCTestCase {
         XCTAssertFalse(audio.isPlaying)
     }
 
+    /// A point chosen in another recording must not move the recording that is still loaded.
+    @MainActor func testAPositionMeantForAnotherRecordingIsNotApplied() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("reprise-audio-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("silence.wav")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
+        buffer.frameLength = 16_000
+        buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
+        do { let file = try AVAudioFile(forWriting: url, settings: format.settings); try file.write(from: buffer) }
+        let first = Moment(id: "first", appName: "Meeting", videoPath: url.lastPathComponent, kind: "meeting")
+        let audio = MemoryAudioPlayer()
+        defer { audio.unload() }
+        XCTAssertFalse(audio.seek(to: 1, inRecording: first.id), "Nothing is loaded yet")
+        await audio.load(moment: first, root: root, cipher: testKeys.cipher)
+        XCTAssertTrue(audio.canPlay, audio.error ?? "Audio unavailable")
+        XCTAssertFalse(audio.seek(to: 1, inRecording: "second"))
+        XCTAssertFalse(audio.seek(to: 1, inRecording: nil))
+        XCTAssertEqual(audio.position, 0, "The loaded recording stays where it was")
+        XCTAssertTrue(audio.seek(to: 1, inRecording: first.id))
+        XCTAssertEqual(audio.position, 1)
+        audio.unload()
+        XCTAssertFalse(audio.seek(to: 1, inRecording: first.id))
+    }
+
     @MainActor func testNonDragSliderChangesSeekAndDragSeeksOnlyOnce() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("reprise-audio-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
