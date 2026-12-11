@@ -140,10 +140,11 @@ struct MemoryExplorerView: View {
         .onChange(of: model.openRecording?.id) { _, id in
             if id != nil { transcriptExpanded = true; playing = false }
         }
-        // Choosing another point of the open recording moves playback there.
+        // Choosing another point of the open recording moves playback there. When another recording
+        // is opening, the offset waits for the task below, which seeks once that one has loaded.
         .onChange(of: model.recordingOffset) { _, offset in
-            guard let offset, audio.canPlay else { return }
-            audio.seek(to: offset); model.recordingOffset = nil
+            guard let offset, audio.seek(to: offset, inRecording: model.openRecording?.id) else { return }
+            model.recordingOffset = nil
         }
         .onChange(of: searchExpanded) { _, expanded in
             if !expanded { searchFocused = false }

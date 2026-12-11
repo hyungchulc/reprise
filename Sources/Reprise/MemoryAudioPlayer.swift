@@ -12,6 +12,8 @@ final class MemoryAudioPlayer: ObservableObject {
     @Published private(set) var error: String?
     private var player: AVPlayer?
     private var media: VaultAsset?
+    /// The recording this player was last asked to load.
+    private var momentID: String?
     private var timeObserver: Any?
     private var endObserver: NSObjectProtocol?
     private var statusObserver: NSKeyValueObservation?
@@ -29,6 +31,7 @@ final class MemoryAudioPlayer: ObservableObject {
     func load(moment: Moment?, root: URL, cipher: VaultCipher) async {
         unload()
         guard let moment, moment.kind == "meeting" else { return }
+        momentID = moment.id
         guard let path = moment.videoPath, !path.isEmpty else { error = "This memory has no audio file."; return }
         let base = root.standardizedFileURL.resolvingSymlinksInPath()
         let url = base.appendingPathComponent(path).standardizedFileURL.resolvingSymlinksInPath()
@@ -98,6 +101,14 @@ final class MemoryAudioPlayer: ObservableObject {
         player?.seek(to: CMTime(seconds: position, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
 
+    /// Seeks only when `id` is the recording that is loaded, and says whether it did. While another
+    /// recording is opening, the one before it is still loaded and must not take the new one's position.
+    @discardableResult func seek(to seconds: Double, inRecording id: String?) -> Bool {
+        guard canPlay, let id, id == momentID else { return false }
+        seek(to: seconds)
+        return true
+    }
+
     func scrub(to seconds: Double) {
         guard canPlay, seconds.isFinite else { return }
         // Keyboard and accessibility adjustments may set the slider without a drag lifecycle.
@@ -123,7 +134,7 @@ final class MemoryAudioPlayer: ObservableObject {
         if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
         statusObserver?.invalidate()
         timeObserver = nil; endObserver = nil; statusObserver = nil
-        player?.replaceCurrentItem(with: nil); player = nil; media = nil
+        player?.replaceCurrentItem(with: nil); player = nil; media = nil; momentID = nil
         duration = 0; position = 0; error = nil; isLoading = false; scrubbing = false
     }
 
