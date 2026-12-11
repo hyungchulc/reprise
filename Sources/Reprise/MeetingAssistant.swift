@@ -681,6 +681,8 @@ final class MeetingAssistant: ObservableObject {
                     update(id) { $0.text = ""; $0.state = .working(activity) }
                 }
             }
+            // A stream ends without an error when its task is cancelled; a stopped answer is not a finished one.
+            guard !Task.isCancelled else { return true }
             // Sources the answer names; when it names none, the first ones its searches returned.
             let searched = Array(answerFound.prefix(3)), pages = Array(answerPages.prefix(3))
             update(id) { answer in

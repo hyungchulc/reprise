@@ -31,6 +31,9 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
     private var title = "Meeting"
     private var relativePath: String?
     private var finalizing = false
+    /// True from a stop until the recording is sealed and indexed, or has failed to be.
+    private var savingAudio = false
+    private var saveWaiters: [CheckedContinuation<Void, Never>] = []
     private var speechTask: SFSpeechRecognitionTask?
     private var speechTimeout: Task<Void, Never>?
     private struct SpeechChunk {
@@ -191,8 +194,14 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
             await task?.value
             return
         }
+        if savingAudio {
+            // Quitting or relaunching just after a stop must not end Reprise before the audio is kept.
+            await withCheckedContinuation { saveWaiters.append($0) }
+            return
+        }
         guard !finalizing, let recorder, let path = relativePath else { return }
         finalizing = true
+        savingAudio = true
         isBusy = true
         isRecording = false
         recordingLimit?.cancel()
@@ -205,7 +214,7 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
         systemRecorder = nil
         systemURL = nil
         systemAudioAvailable = false
-        defer { finalizing = false; isBusy = false }
+        defer { finalizing = false; isBusy = false; audioSaveEnded() }
         var savedPath = path
         var url = root.appendingPathComponent(path)
         let timestamp = startedAt ?? Date()
@@ -251,6 +260,7 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
                                 transcriptionNote: transcriptionEnabled ? "Transcription has not completed." : "Automatic transcription is off.")
             try await store.insert(moment)
             lastSavedMoment = moment
+            audioSaveEnded()
             if transcriptionEnabled { await transcribeStoredAudio(moment, url: url, request: transcription) }
             status = lastError != nil ? "Meeting saved with warnings" : (transcript.isEmpty ? "Meeting saved, no transcript available" : "Meeting saved")
         } catch {
@@ -259,6 +269,14 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
             appendWarning("\(error.localizedDescription) Audio retained at \(savedPath).")
             status = "Meeting could not be indexed"
         }
+    }
+
+    /// Lets a stop that waited for this save go on. The transcript is not waited for.
+    private func audioSaveEnded() {
+        savingAudio = false
+        let waiting = saveWaiters
+        saveWaiters = []
+        for waiter in waiting { waiter.resume() }
     }
 
     /// Library files a recording or transcription in progress is still using.

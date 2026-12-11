@@ -110,6 +110,17 @@ public enum OpenAIDiarization {
         }.prefix(limit).map { $0 }
     }
 
+    /// The samples of a span, kept inside the audio: a turn the model places past the end gives an empty range.
+    public static func sampleRange(start: Double, end: Double, sampleRate: Double, count: Int) -> Range<Int> {
+        func index(_ seconds: Double) -> Int {
+            let value = seconds * sampleRate
+            guard !value.isNaN, value > 0 else { return 0 }
+            return value >= Double(count) ? max(0, count) : Int(value)
+        }
+        let lower = index(start)
+        return lower..<max(lower, index(end))
+    }
+
     /// Mono 16-bit PCM WAV of samples in -1...1.
     public static func wav<Samples: Collection>(_ samples: Samples, sampleRate: Int) -> Data where Samples.Element == Float {
         let pcm = OpenAIRealtime.pcm16(samples)

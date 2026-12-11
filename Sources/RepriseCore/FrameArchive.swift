@@ -374,19 +374,27 @@ public actor FrameArchiver {
         return report
     }
 
-    /// Rewrites movies that still hold frames of memories the person deleted.
-    public func purgeDeletedFrames(quality: Double) async throws -> [String: ArchivedFrame] {
-        var moved: [String: ArchivedFrame] = [:]
+    /// Rewrites movies that still hold frames of memories the person deleted. A movie that cannot
+    /// be rewritten stays queued and is reported in `failure`; the movies after it are still rewritten.
+    public func purgeDeletedFrames(quality: Double) async throws -> Report {
+        var report = Report()
         for movie in try await store.pendingArchivePurges() {
             try Task.checkCancellation()
-            let frames = try await store.frames(inArchive: movie)
-            guard let source = try? await store.mediaURL(movie), !frames.isEmpty else {
-                try await store.replaceArchive(movie, with: nil, moves: [])
-                continue
+            do {
+                let frames = try await store.frames(inArchive: movie)
+                guard let source = try? await store.mediaURL(movie), !frames.isEmpty else {
+                    try await store.replaceArchive(movie, with: nil, moves: [])
+                    continue
+                }
+                let moved = try await reencode(movie, frames: frames, source: source, quality: quality)
+                report.frames.merge(moved) { _, latest in latest }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                report.failure = error.localizedDescription
             }
-            moved.merge(try await reencode(movie, frames: frames, source: source, quality: quality)) { _, latest in latest }
         }
-        return moved
+        return report
     }
 
     /// Screens older than the cutoff are rarely opened frame by frame, so their movies are
