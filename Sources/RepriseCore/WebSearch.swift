@@ -151,10 +151,7 @@ public enum WebSearch {
         guard let payload, let answer = (payload["answer"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !answer.isEmpty else {
             throw AIProviderError.invalidResponse
         }
-        let sources = (payload["sources"] as? [[String: Any]] ?? []).compactMap { row -> WebSearchResult.Source? in
-            guard let url = row["url"] as? String, url.hasPrefix("http") else { return nil }
-            return WebSearchResult.Source(title: row["title"] as? String ?? url, url: url)
-        }
+        let sources = (payload["sources"] as? [[String: Any]] ?? []).compactMap { page(title: $0["title"] as? String, url: $0["url"] as? String) }
         return WebSearchResult(text: answer, sources: unique(sources), route: kind == .codex ? .codex : .claude)
     }
 
@@ -217,7 +214,7 @@ public enum WebSearch {
                 for part in item["content"] as? [[String: Any]] ?? [] where part["type"] as? String == "output_text" {
                     text += part["text"] as? String ?? ""
                     for note in part["annotations"] as? [[String: Any]] ?? [] where note["type"] as? String == "url_citation" {
-                        if let url = note["url"] as? String { sources.append(.init(title: note["title"] as? String ?? url, url: url)) }
+                        if let source = page(title: note["title"] as? String, url: note["url"] as? String) { sources.append(source) }
                     }
                 }
             }
@@ -225,7 +222,7 @@ public enum WebSearch {
             for block in object["content"] as? [[String: Any]] ?? [] where block["type"] as? String == "text" {
                 text += block["text"] as? String ?? ""
                 for citation in block["citations"] as? [[String: Any]] ?? [] {
-                    if let url = citation["url"] as? String { sources.append(.init(title: citation["title"] as? String ?? url, url: url)) }
+                    if let source = page(title: citation["title"] as? String, url: citation["url"] as? String) { sources.append(source) }
                 }
             }
         case .geminiAPI:
@@ -234,8 +231,8 @@ public enum WebSearch {
             text = parts.filter { $0["thought"] as? Bool != true }.compactMap { $0["text"] as? String }.joined()
             let chunks = (candidate?["groundingMetadata"] as? [String: Any])?["groundingChunks"] as? [[String: Any]] ?? []
             for chunk in chunks {
-                if let web = chunk["web"] as? [String: Any], let url = web["uri"] as? String {
-                    sources.append(.init(title: web["title"] as? String ?? url, url: url))
+                if let web = chunk["web"] as? [String: Any], let source = page(title: web["title"] as? String, url: web["uri"] as? String) {
+                    sources.append(source)
                 }
             }
         default:
@@ -244,6 +241,14 @@ public enum WebSearch {
         text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw AIProviderError.invalidResponse }
         return WebSearchResult(text: text, sources: Array(unique(sources).prefix(5)), route: route)
+    }
+
+    /// A page an answer cites. Only web addresses count, since a click on a page hands its address to macOS to open.
+    static func page(title: String?, url: String?) -> WebSearchResult.Source? {
+        guard let url else { return nil }
+        let start = url.lowercased()
+        guard start.hasPrefix("https://") || start.hasPrefix("http://") else { return nil }
+        return WebSearchResult.Source(title: title ?? url, url: url)
     }
 
     private static func unique(_ sources: [WebSearchResult.Source]) -> [WebSearchResult.Source] {
