@@ -47,4 +47,27 @@ final class RecoveryKeyAndAddressTests: XCTestCase {
         XCTAssertEqual(BrowserAddress.short("https://www.example.com/docs/page?x=1"), "example.com/docs/page")
         XCTAssertEqual(BrowserAddress.short("https://example.com/"), "example.com")
     }
+
+    /// What lets someone into a meeting, a shared file or a signed-in session is left out of a saved address.
+    func testAddressesDropJoinPasswordsShareKeysAndSessionIDs() throws {
+        XCTAssertEqual(BrowserAddress.sanitized("https://us02web.zoom.us/j/81234567890?pwd=abc123&zak=xyz&tk=t1&uname=Kim"),
+                       "https://us02web.zoom.us/j/81234567890?uname=Kim")
+        XCTAssertEqual(BrowserAddress.sanitized("https://www.dropbox.com/scl/fi/abc/plan.pdf?rlkey=k1&dl=0"),
+                       "https://www.dropbox.com/scl/fi/abc/plan.pdf?dl=0")
+        XCTAssertEqual(BrowserAddress.sanitized("https://drive.google.com/file/d/1a/view?resourcekey=0-x&usp=sharing"),
+                       "https://drive.google.com/file/d/1a/view?usp=sharing")
+        XCTAssertEqual(BrowserAddress.sanitized("https://example.com/join?Passcode=1234&access_key=A1&room=7"),
+                       "https://example.com/join?room=7")
+        XCTAssertEqual(BrowserAddress.sanitized("https://example.com/app/page;jsessionid=ABC123;v=2/list?x=1"),
+                       "https://example.com/app/page;v=2/list?x=1")
+        // A name that only ends like a key still says which page this is.
+        XCTAssertEqual(BrowserAddress.sanitized("https://wiki.example.com/pages/viewpage.action?spaceKey=ENG&title=Plan"),
+                       "https://wiki.example.com/pages/viewpage.action?spaceKey=ENG&title=Plan")
+        // The page to open after signing in is an address too, and can carry a secret of its own.
+        let nested = try XCTUnwrap(BrowserAddress.sanitized(
+            "https://example.com/login?next=https%3A%2F%2Fapp.example.com%2Fcb%3Ftoken%3Dabc%26tab%3D2&lang=en"))
+        let items = URLComponents(string: nested)?.queryItems ?? []
+        XCTAssertEqual(items.first { $0.name == "next" }?.value, "https://app.example.com/cb?tab=2")
+        XCTAssertEqual(items.first { $0.name == "lang" }?.value, "en")
+    }
 }
