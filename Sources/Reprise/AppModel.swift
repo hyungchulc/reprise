@@ -758,6 +758,8 @@ final class AppModel: ObservableObject {
         if let message = error {
             error = nil
             notify("The meeting was not recorded", message)
+        } else if stopping, !meeting.isRecording, meeting.lastSavedMoment == nil {
+            notify("The meeting was not saved", meeting.lastError ?? "Open Reprise to see what happened.")
         } else if stopping {
             notify("Meeting saved", "Open Reprise to play it and read its transcript.", momentID: meeting.lastSavedMoment?.id)
         } else if meeting.isRecording {
