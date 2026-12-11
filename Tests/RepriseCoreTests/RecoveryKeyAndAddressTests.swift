@@ -21,6 +21,22 @@ final class RecoveryKeyAndAddressTests: XCTestCase {
         XCTAssertThrowsError(try RecoveryKey.decode("not a key")) { XCTAssertEqual($0 as? RecoveryKey.Failure, .malformed) }
     }
 
+    /// The recovery key is checked against the library before it is kept, also when the library's
+    /// folder is reached through a link, as the temporary folder is.
+    func testTheKeyCheckOpensALibraryReachedThroughALink() throws {
+        let base = FileManager.default.temporaryDirectory.appendingPathComponent("reprise-unlock-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let library = base.appendingPathComponent("library"), link = base.appendingPathComponent("link")
+        try FileManager.default.createDirectory(at: library, withIntermediateDirectories: true)
+        let store = try MomentStore(root: library, keys: testKeys)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: library)
+        withExtendedLifetime(store) {
+            XCTAssertTrue(MomentStore.canUnlock(root: link, keys: testKeys))
+            XCTAssertFalse(MomentStore.canUnlock(root: link, keys: VaultKeys.ephemeral()))
+            XCTAssertFalse(MomentStore.canUnlock(root: base.appendingPathComponent("missing"), keys: testKeys))
+        }
+    }
+
     func testBrowserAddressesKeepPagesAndDropSecrets() {
         XCTAssertEqual(BrowserAddress.sanitized(" https://user:pw@www.example.com/path?q=reprise&access_token=abc&code=1&page=2#section "),
                        "https://www.example.com/path?q=reprise&page=2")
