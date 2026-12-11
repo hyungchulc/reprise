@@ -234,4 +234,64 @@ final class MomentStoreTests: XCTestCase {
         let afterRejectedExport = try await store.stats()
         XCTAssertEqual(afterRejectedExport.momentCount, 1_004)
     }
+
+    func testWorkLeftByAnInterruptedTranscriptionIsRemoved() async throws {
+        let root = try temporaryRoot()
+        let store = try MomentStore(root: root, keys: testKeys)
+        let files = FileManager.default
+        let meetings = root.appendingPathComponent("meetings")
+        try files.createDirectory(at: meetings, withIntermediateDirectories: true)
+        let recording = meetings.appendingPathComponent("kept.m4a")
+        try Data("audio".utf8).write(to: recording)
+        // One transcription ended without removing its folder, as when Reprise quits midway. One is
+        // running. One folder is written by a version that does not lock it.
+        let abandoned: URL
+        do {
+            let ended = try TranscriptionWork(beside: recording)
+            abandoned = ended.directory
+        }
+        let running = try TranscriptionWork(beside: recording)
+        let unlocked = meetings.appendingPathComponent(".transcript-unlocked")
+        try files.createDirectory(at: unlocked, withIntermediateDirectories: true)
+        for folder in [abandoned, running.directory, unlocked] {
+            try Data("recording in the clear".utf8).write(to: folder.appendingPathComponent("source.m4a"))
+        }
+        // Everything looks two hours old, as after the Mac slept. Only the unlocked folder was written
+        // just now, as it is with every chunk of a running transcription.
+        let past = Date().addingTimeInterval(-7_200)
+        for old in [abandoned.appendingPathComponent("source.m4a"), abandoned, running.directory.appendingPathComponent("source.m4a"),
+                    running.directory, unlocked.appendingPathComponent("source.m4a"), recording] {
+            try files.setAttributes([.modificationDate: past], ofItemAtPath: old.path)
+        }
+
+        let reclaimed = await store.removeAbandonedWork()
+        XCTAssertEqual(reclaimed, Int64("recording in the clear".utf8.count))
+        XCTAssertFalse(files.fileExists(atPath: abandoned.path), "The unencrypted copy of an interrupted transcription is removed with its folder")
+        XCTAssertTrue(files.fileExists(atPath: running.directory.appendingPathComponent("source.m4a").path), "Work that a running transcription holds is kept however old it looks")
+        XCTAssertTrue(files.fileExists(atPath: unlocked.appendingPathComponent("source.m4a").path), "Work written lately may still be in use")
+        XCTAssertTrue(files.fileExists(atPath: recording.path), "A recording is kept even when no memory points at it")
+
+        running.remove()
+        XCTAssertFalse(files.fileExists(atPath: running.directory.path))
+    }
+
+    func testAWorkFolderThatCannotBeLockedIsNotUsed() throws {
+        let files = FileManager.default
+        let meetings = try temporaryRoot().appendingPathComponent("meetings")
+        try files.createDirectory(at: meetings, withIntermediateDirectories: true)
+        let recording = meetings.appendingPathComponent("kept.m4a")
+        try Data("audio".utf8).write(to: recording)
+
+        // Without its lock a folder would look abandoned to cleanup, so none is handed out.
+        struct NoLock: Error {}
+        XCTAssertThrowsError(try TranscriptionWork(beside: recording) { _ in throw NoLock() }) { XCTAssertTrue($0 is NoLock) }
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: meetings.path), ["kept.m4a"], "The folder made for the work is removed again, and nothing else")
+
+        // What cannot be opened as a folder is not locked, and a folder is locked once.
+        XCTAssertThrowsError(try TranscriptionWork.lock(recording))
+        let work = try TranscriptionWork(beside: recording)
+        XCTAssertThrowsError(try TranscriptionWork.lock(work.directory))
+        work.remove()
+        XCTAssertEqual(try files.contentsOfDirectory(atPath: meetings.path), ["kept.m4a"])
+    }
 }
