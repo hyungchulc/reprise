@@ -15,6 +15,12 @@ protocol LiveAudioFeed: AnyObject {
     func stop()
 }
 
+/// A microphone that is open: the audio engine macOS names when the input changes, and how to close it.
+struct OpenMicrophone: @unchecked Sendable {
+    let engine: AnyObject
+    let stop: () -> Void
+}
+
 /// Live audio as mono float buffers at one sample rate, delivered on a private queue as it plays.
 /// Mac audio comes through ScreenCaptureKit without Reprise's own sounds; the microphone through
 /// the audio engine.
@@ -25,9 +31,12 @@ final class LiveAudioSource: NSObject, SCStreamOutput, SCStreamDelegate, LiveAud
     private let failed: (String) -> Void
     private let queue = DispatchQueue(label: "Reprise.live-audio")
     private var stream: SCStream?
-    private var engine: AVAudioEngine?
+    private var microphone: OpenMicrophone?
+    private var microphoneChange: NSObjectProtocol?
     private var converter: AVAudioConverter?
     private var converterInput: AVAudioFormat?
+    /// Opens the microphone and sends what it hears to the closure; tests open one without a device.
+    var openMicrophone: (@escaping @Sendable (AVAudioPCMBuffer) -> Void) throws -> OpenMicrophone = LiveAudioSource.openEngine
 
     init(_ input: LiveAudioInput, sampleRate: Double, deliver: @escaping (AVAudioPCMBuffer) -> Void, failed: @escaping (String) -> Void) {
         self.input = input
@@ -46,11 +55,7 @@ final class LiveAudioSource: NSObject, SCStreamOutput, SCStreamDelegate, LiveAud
     func stop() {
         stream?.stopCapture(completionHandler: nil)
         stream = nil
-        if let engine {
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-        }
-        engine = nil
+        stopMicrophone()
     }
 
     private func startSystem() async throws {
@@ -91,6 +96,33 @@ final class LiveAudioSource: NSObject, SCStreamOutput, SCStreamDelegate, LiveAud
     }
 
     private func startMicrophone() throws {
+        let microphone = try openMicrophone { [weak self] buffer in self?.queue.async { self?.convert(buffer) } }
+        self.microphone = microphone
+        // macOS stops the audio engine when the input device or its format changes, such as AirPods
+        // connecting. The microphone then opens again on the new input instead of staying silent.
+        microphoneChange = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: microphone.engine, queue: nil) { [weak self] _ in
+            // An engine must not be taken down inside its own notification, so this waits for the main queue.
+            DispatchQueue.main.async { self?.reopenMicrophone(after: microphone) }
+        }
+    }
+
+    private func stopMicrophone() {
+        if let microphoneChange { NotificationCenter.default.removeObserver(microphoneChange) }
+        microphoneChange = nil
+        microphone?.stop()
+        microphone = nil
+    }
+
+    /// Runs on the main queue, like `stop`. A change reported by an engine that was stopped or
+    /// replaced since is ignored.
+    private func reopenMicrophone(after changed: OpenMicrophone) {
+        guard microphone?.engine === changed.engine else { return }
+        stopMicrophone()
+        do { try startMicrophone() }
+        catch { failed("The microphone changed and did not start again. \(error.localizedDescription)") }
+    }
+
+    static func openEngine(_ heard: @escaping @Sendable (AVAudioPCMBuffer) -> Void) throws -> OpenMicrophone {
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             throw SystemAudioFailure("Allow microphone access for Reprise to caption the microphone.")
         }
@@ -98,12 +130,13 @@ final class LiveAudioSource: NSObject, SCStreamOutput, SCStreamDelegate, LiveAud
         let node = engine.inputNode
         let hardware = node.outputFormat(forBus: 0)
         guard hardware.sampleRate > 0, hardware.channelCount > 0 else { throw SystemAudioFailure("No microphone is available.") }
-        node.installTap(onBus: 0, bufferSize: 4_096, format: hardware) { [weak self] buffer, _ in
-            self?.queue.async { self?.convert(buffer) }
-        }
+        node.installTap(onBus: 0, bufferSize: 4_096, format: hardware) { buffer, _ in heard(buffer) }
         engine.prepare()
         try engine.start()
-        self.engine = engine
+        return OpenMicrophone(engine: engine) {
+            node.removeTap(onBus: 0)
+            engine.stop()
+        }
     }
 
     func stream(_ stream: SCStream, didStopWithError error: Error) { failed(error.localizedDescription) }

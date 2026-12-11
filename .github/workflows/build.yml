@@ -21,6 +21,6 @@ jobs:
       - name: Core and MCP tests (no inference or recording)
         run: swift test --filter 'RepriseCoreTests|RepriseMCPTests'
       - name: Memory UI regression tests (synthetic vault)
-        run: swift test --filter 'TimelineNavigationTests|MemorySearchResultsTests|QuickSearchRefreshTests|TranscriptPresentationTests|MemoryAudioTests|CapturePrivacyRulesTests|AssistantTranscriptTailTests|MemoryExportScopeTests|MemoryDeletionTests|ImageImporterTests|MeetingAssistantTests'
+        run: swift test --filter 'TimelineNavigationTests|MemorySearchResultsTests|QuickSearchRefreshTests|TranscriptPresentationTests|MemoryAudioTests|CapturePrivacyRulesTests|AssistantTranscriptTailTests|MemoryExportScopeTests|MemoryDeletionTests|ImageImporterTests|MeetingAssistantTests|LiveAudioSourceTests'
       - name: Stdio protocol smoke check
         run: node script/check_mcp.mjs .build/debug/RepriseMCP
