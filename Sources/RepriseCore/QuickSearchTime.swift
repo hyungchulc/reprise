@@ -45,7 +45,9 @@ public struct QuickSearchTime: Equatable, Sendable {
         }
         func date(month: Int, day: Int, year: Int? = nil) -> Date? {
             let thisYear = calendar.component(.year, from: now)
-            guard let candidate = calendar.date(from: DateComponents(year: year ?? thisYear, month: month, day: day)),
+            // The calendar rolls a month past 12 into the next year, so "24/7" would read as 7 December.
+            guard (1...12).contains(month),
+                  let candidate = calendar.date(from: DateComponents(year: year ?? thisYear, month: month, day: day)),
                   calendar.component(.day, from: candidate) == day else { return nil }
             // Without a year, a date later than today means last year's.
             if year == nil, candidate > now { return calendar.date(byAdding: .year, value: -1, to: candidate) }
@@ -137,9 +139,13 @@ public struct QuickSearchTime: Equatable, Sendable {
             interval = dayInterval(calendar.date(byAdding: .day, value: -back, to: today) ?? today)
             label = calendar.weekdaySymbols[weekday - 1]
         }
-        if let hours, singleDay,
-           let start = calendar.date(byAdding: .hour, value: hours.from, to: interval.start),
-           let end = calendar.date(byAdding: .hour, value: hours.to, to: interval.start) {
+        // Clock hours of that day, not hours elapsed since midnight: the two differ when the clocks change.
+        func clock(_ hour: Int) -> Date? {
+            var parts = calendar.dateComponents([.year, .month, .day], from: interval.start)
+            parts.hour = hour
+            return calendar.date(from: parts)
+        }
+        if let hours, singleDay, let start = clock(hours.from), let end = clock(hours.to), start < end {
             interval = DateInterval(start: start, end: end)
             label += " " + hours.label
         }
