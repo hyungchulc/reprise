@@ -84,6 +84,13 @@ final class MCPToolHubTests: XCTestCase {
         }
     }
 
+    /// The guard that makes such a write fail reports when it could not be set, so the connection can fail first.
+    func testAPipeIsGuardedAndAClosedDescriptorIsNot() {
+        let pipe = Pipe()
+        XCTAssertTrue(MCPToolHub.failsWithoutSignal(pipe.fileHandleForWriting.fileDescriptor))
+        XCTAssertFalse(MCPToolHub.failsWithoutSignal(-1))
+    }
+
     /// A server that stopped reading fails the call. Writing to it must not end Reprise with SIGPIPE.
     func testACallToAServerThatStoppedReadingFails() async throws {
         let helper = Bundle(for: Self.self).bundleURL.deletingLastPathComponent().appendingPathComponent("RepriseMCP")
