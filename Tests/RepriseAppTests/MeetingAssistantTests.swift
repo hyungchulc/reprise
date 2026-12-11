@@ -60,6 +60,29 @@ final class MeetingAssistantTests: XCTestCase {
         XCTAssertTrue(small.contains(" 35\n"), "the newest line before the question stays")
     }
 
+    func testQuestionQueueOnlyMarksTranscriptAfterAnAnswerBegins() throws {
+        let line = MeetingAssistant.Line(speaker: .them, text: "When is the launch?")
+        let heard = try XCTUnwrap(MeetingAssistant.question(in: [line], answered: [], automatic: true))
+        let active = MeetingAssistant.Question(text: "What is on the agenda?")
+        let manual = MeetingAssistant.Question(text: "Summarize the agenda.")
+        var queue = MeetingAssistant.QuestionQueue()
+
+        XCTAssertEqual(queue.submit(active, busy: false), .begin)
+        XCTAssertEqual(queue.submit(heard, busy: true), .queued)
+        XCTAssertTrue(queue.answered.isEmpty, "pending does not mean answered")
+        XCTAssertEqual(queue.submit(manual, busy: true), .queued)
+        XCTAssertEqual(queue.submit(heard, busy: true), .ignored)
+        XCTAssertEqual(queue.takePending(), manual, "an automatic question cannot replace a manual one")
+        XCTAssertEqual(queue.submit(manual, busy: false), .begin)
+        XCTAssertFalse(MeetingAssistant.prompt(manual, lines: [line], answered: queue.answered).contains("(answered)"))
+
+        let retry = try XCTUnwrap(MeetingAssistant.question(in: [line], answered: queue.answered, automatic: true))
+        XCTAssertEqual(retry, heard, "a displaced or rejected question can still be heard")
+        XCTAssertEqual(queue.submit(retry, busy: false), .begin)
+        XCTAssertEqual(queue.answered, Set([line.id]))
+        XCTAssertNil(MeetingAssistant.question(in: [line], answered: queue.answered, automatic: true))
+    }
+
     func testCitedMemoriesFollowTheAnswer() {
         let found = ["M1": Moment(id: "a", appName: "Slack"), "M2": Moment(id: "b", appName: "Mail")]
         let cited = MeetingAssistant.cited("It moved to November 12 [M2], see also [M2] and [M9].", in: found)

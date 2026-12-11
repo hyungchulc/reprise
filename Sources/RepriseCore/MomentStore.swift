@@ -991,6 +991,30 @@ public actor MomentStore {
 
     /// Streams one ordered snapshot to a private file, then atomically replaces the chosen destination.
     public func export(to destination: URL, query requestedQuery: MomentQuery) throws {
+        let (predicate, values) = filters(requestedQuery)
+        let statement = try prepare("SELECT \(Self.columns) FROM moments \(predicate) ORDER BY timestamp DESC,id DESC LIMIT -1 OFFSET ?")
+        defer { sqlite3_reset(statement); sqlite3_clear_bindings(statement) }
+        try bind(values + [.integer(Int64(max(0, requestedQuery.offset)))], to: statement)
+        try writeExport(to: destination) { try step(statement) ? readMoment(statement) : nil }
+    }
+
+    /// Export exactly these still-existing records, in first-occurrence order.
+    /// Missing records never widen the selection to the rest of the library.
+    public func export(to destination: URL, ids: [String]) throws {
+        var index = 0
+        var seen: Set<String> = []
+        try writeExport(to: destination) {
+            while index < ids.count {
+                try Task.checkCancellation()
+                let id = ids[index]
+                index += 1
+                if seen.insert(id).inserted, let item = try moment(id: id) { return item }
+            }
+            return nil
+        }
+    }
+
+    private func writeExport(to destination: URL, next: () throws -> Moment?) throws {
         let resolvedDestination = destination.standardizedFileURL.resolvingSymlinksInPath()
         guard !["", "-wal", "-shm"].contains(where: { resolvedDestination.path == databaseURL.path + $0 }) else {
             throw MomentStoreError.database("Export cannot overwrite the active library database")
@@ -1006,15 +1030,11 @@ public actor MomentStore {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
         try handle.write(contentsOf: Data("[".utf8))
-        let (predicate, values) = filters(requestedQuery)
-        let statement = try prepare("SELECT \(Self.columns) FROM moments \(predicate) ORDER BY timestamp DESC,id DESC LIMIT -1 OFFSET ?")
-        defer { sqlite3_reset(statement); sqlite3_clear_bindings(statement) }
-        try bind(values + [.integer(Int64(max(0, requestedQuery.offset)))], to: statement)
         var first = true
-        while try step(statement) {
+        while let item = try next() {
             try Task.checkCancellation()
             if !first { try handle.write(contentsOf: Data(",".utf8)) }
-            try handle.write(contentsOf: encoder.encode(readMoment(statement)))
+            try handle.write(contentsOf: encoder.encode(item))
             first = false
         }
         try Task.checkCancellation()
