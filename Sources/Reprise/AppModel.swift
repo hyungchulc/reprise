@@ -1636,13 +1636,14 @@ final class AppModel: ObservableObject {
         var moved: [String: FrameArchiver.ArchivedFrame] = [:]
         var backlog = false
         do {
-            moved = try await archiver.purgeDeletedFrames(quality: settings.archiveQuality)
+            let purged = try await archiver.purgeDeletedFrames(quality: settings.archiveQuality)
+            moved = purged.frames
             if settings.archiveOlderFrames {
                 let report = try await archiver.archiveDue(quality: settings.archiveQuality)
                 moved.merge(report.frames) { _, latest in latest }
                 backlog = report.backlog
-                archiveStatus = report.failure
-            } else { archiveStatus = nil }
+                archiveStatus = report.failure ?? purged.failure
+            } else { archiveStatus = purged.failure }
             if settings.compactOlderFrames {
                 let cutoff = Date().addingTimeInterval(-Double(max(1, settings.compactAfterDays)) * 86_400)
                 let report = try await archiver.compactMovies(before: cutoff, quality: settings.archiveQuality)

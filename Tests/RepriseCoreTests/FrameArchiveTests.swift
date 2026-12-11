@@ -47,8 +47,9 @@ final class FrameArchiveTests: XCTestCase {
 
         // Deleting a screen re-encodes the shared movie without it.
         try await store.delete(ids: ["s1"], purgeArchivedFrames: true)
-        let moved = try await archiver.purgeDeletedFrames(quality: FrameArchive.balancedQuality)
-        XCTAssertEqual(Set(moved.keys), ["s0", "s2"])
+        let purged = try await archiver.purgeDeletedFrames(quality: FrameArchive.balancedQuality)
+        XCTAssertEqual(Set(purged.frames.keys), ["s0", "s2"])
+        XCTAssertNil(purged.failure)
         XCTAssertFalse(FileManager.default.fileExists(atPath: root.appendingPathComponent(movie).path))
         let shifted = try await store.moment(id: "s2")
         XCTAssertEqual(shifted?.archivedFrame?.offset, 1)
