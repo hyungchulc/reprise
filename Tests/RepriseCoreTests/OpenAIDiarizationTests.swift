@@ -34,4 +34,19 @@ final class OpenAIDiarizationTests: XCTestCase {
         XCTAssertEqual(wav.count, 44 + 8)
         XCTAssertEqual(String(decoding: wav.prefix(4), as: UTF8.self), "RIFF")
     }
+
+    /// A clip is cut from the samples by the model's times, which can fall outside the audio.
+    func testClipSamplesStayInsideTheAudio() {
+        // One second of audio at 16 kHz.
+        XCTAssertEqual(OpenAIDiarization.sampleRange(start: 0.25, end: 0.5, sampleRate: 16_000, count: 16_000), 4_000..<8_000)
+        XCTAssertEqual(OpenAIDiarization.sampleRange(start: 0.5, end: 3, sampleRate: 16_000, count: 16_000), 8_000..<16_000)
+        XCTAssertEqual(OpenAIDiarization.sampleRange(start: 2, end: 4, sampleRate: 16_000, count: 16_000), 16_000..<16_000,
+                       "a turn placed after the audio ends gives no samples instead of a range past the end")
+        XCTAssertEqual(OpenAIDiarization.sampleRange(start: -1, end: 0.5, sampleRate: 16_000, count: 16_000), 0..<8_000)
+        XCTAssertEqual(OpenAIDiarization.sampleRange(start: .nan, end: .infinity, sampleRate: 16_000, count: 16_000), 0..<16_000)
+        XCTAssertEqual(OpenAIDiarization.sampleRange(start: 0, end: 1, sampleRate: 16_000, count: 0), 0..<0)
+        let samples = [Float](repeating: 0.25, count: 8)
+        let range = OpenAIDiarization.sampleRange(start: 3, end: 5, sampleRate: 4, count: samples.count)
+        XCTAssertEqual(OpenAIDiarization.wav(samples[range], sampleRate: 4).count, 44, "an empty clip is a header with no samples")
+    }
 }
