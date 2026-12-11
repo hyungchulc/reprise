@@ -39,6 +39,8 @@ public actor RealtimeAnswers {
     private var connecting: Task<Void, Error>?
     private var pending: Pending?
     private var waiting: [CheckedContinuation<Void, Never>] = []
+    /// How many prompts wait their turn.
+    var waitingCount: Int { waiting.count }
     /// Conversation items of earlier exchanges, oldest first; only the last two stay for follow-ups.
     private var exchanges: [[String]] = []
     private var trims = 0
@@ -115,7 +117,12 @@ public actor RealtimeAnswers {
 
     private func begin(_ prompt: String, followUp: Bool, _ continuation: AsyncThrowingStream<Event, Error>.Continuation) async {
         while pending != nil { await withCheckedContinuation { waiting.append($0) } }
-        guard !Task.isCancelled else { continuation.finish(throwing: CancellationError()); return }
+        guard !Task.isCancelled else {
+            continuation.finish(throwing: CancellationError())
+            // A prompt cancelled while it waited passes its turn on, or the ones behind it would wait for good.
+            if pending == nil, !waiting.isEmpty { waiting.removeFirst().resume() }
+            return
+        }
         pending = Pending(continuation: continuation)
         do {
             try await ensureConnected()
