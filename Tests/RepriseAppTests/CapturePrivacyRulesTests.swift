@@ -24,4 +24,14 @@ final class CapturePrivacyRulesTests: XCTestCase {
         XCTAssertTrue(rules.excludes(title: "브라우저 - 인코그니토"))
         XCTAssertFalse(rules.excludes(title: "ordinary title"))
     }
+
+    /// macOS matches bundle IDs without regard to case, so a hand-typed one must too.
+    func testBundleIDsMatchWhateverTheirCase() {
+        var settings = CaptureSettings()
+        settings.excludedBundleIDs = ["com.google.chrome", "COM.EXAMPLE.Notes"]
+        let rules = CapturePrivacyRules(settings)
+        XCTAssertTrue(rules.excludes(bundleID: "com.google.Chrome"))
+        XCTAssertTrue(rules.excludes(bundleID: "com.example.notes"))
+        XCTAssertFalse(rules.excludes(bundleID: "com.google.Chrome.helper"))
+    }
 }

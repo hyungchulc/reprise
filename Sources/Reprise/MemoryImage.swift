@@ -151,6 +151,10 @@ final class MemoryImageLoader: ObservableObject {
                 if let loaded, request.key == self.latestKey || (self.keepsPreviousImage && self.pending != nil) {
                     self.image = loaded
                     self.loadedKey = request.key
+                } else if loaded == nil, request.key == self.latestKey, self.pending == nil {
+                    // The selected screen could not be read; the one before it must not stand in for it.
+                    self.image = nil
+                    self.loadedKey = ""
                 }
             }
         }

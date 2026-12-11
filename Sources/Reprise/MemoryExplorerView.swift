@@ -140,10 +140,11 @@ struct MemoryExplorerView: View {
         .onChange(of: model.openRecording?.id) { _, id in
             if id != nil { transcriptExpanded = true; playing = false }
         }
-        // Choosing another point of the open recording moves playback there.
+        // Choosing another point of the open recording moves playback there. When another recording
+        // is opening, the offset waits for the task below, which seeks once that one has loaded.
         .onChange(of: model.recordingOffset) { _, offset in
-            guard let offset, audio.canPlay else { return }
-            audio.seek(to: offset); model.recordingOffset = nil
+            guard let offset, audio.seek(to: offset, inRecording: model.openRecording?.id) else { return }
+            model.recordingOffset = nil
         }
         .onChange(of: searchExpanded) { _, expanded in
             if !expanded { searchFocused = false }
@@ -151,8 +152,11 @@ struct MemoryExplorerView: View {
             if !expanded, model.searchOnly { NotificationCenter.default.post(name: .repriseCloseMemory, object: nil) }
         }
         .task(id: model.openRecording?.id) {
-            await audio.load(moment: model.openRecording, root: model.root, cipher: model.cipher)
-            if let offset = model.recordingOffset { audio.seek(to: offset); model.recordingOffset = nil }
+            // The position is given only to the recording that is open when its load ends, so a
+            // load that was overtaken cannot use up the position chosen for the one after it.
+            await audio.open(model.openRecording, root: model.root, cipher: model.cipher,
+                             waiting: { model.openRecording?.id == $0 ? model.recordingOffset : nil },
+                             used: { model.recordingOffset = nil })
         }
     }
 

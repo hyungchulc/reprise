@@ -41,9 +41,9 @@ struct OpenAISpeakerFinder {
                     // Voices are named in the order they first speak; the clips carry those names on.
                     for voice in found.sorted(by: { $0.start < $1.start }) { _ = voices.number(voice.speaker, piece: 1) }
                     references = OpenAIDiarization.referenceSpans(found).map { span in
-                        let lower = max(0, Int(span.start * audio.sampleRate)), upper = min(samples.count, Int(span.end * audio.sampleRate))
+                        let range = OpenAIDiarization.sampleRange(start: span.start, end: span.end, sampleRate: audio.sampleRate, count: samples.count)
                         return OpenAIDiarization.Reference(name: voices.name(span.speaker, piece: 1),
-                                                           wav: OpenAIDiarization.wav(samples[lower..<max(lower, upper)], sampleRate: Int(audio.sampleRate)))
+                                                           wav: OpenAIDiarization.wav(samples[range], sampleRate: Int(audio.sampleRate)))
                     }
                     take((offset, piece, found))
                     return
