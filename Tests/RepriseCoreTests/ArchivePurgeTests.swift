@@ -69,4 +69,33 @@ final class ArchivePurgeTests: XCTestCase {
         let done = try await store.pendingArchivePurges()
         XCTAssertTrue(done.isEmpty)
     }
+
+    func testAMovieThatCannotBeRewrittenDoesNotHoldUpTheOnesAfterIt() async throws {
+        let root = try temporaryRoot()
+        let store = try MomentStore(root: root, keys: testKeys)
+        let old = Date().addingTimeInterval(-7_200)
+        let damaged = "archive/damaged.mp4", gone = "archive/gone.mp4"
+        try FileManager.default.createDirectory(at: root.appendingPathComponent("archive"), withIntermediateDirectories: true)
+        try Data("not a movie".utf8).write(to: root.appendingPathComponent(damaged))
+        for (index, id) in ["a", "b"].enumerated() {
+            try await store.insert(Moment(id: id, timestamp: old.addingTimeInterval(Double(index)), appName: "Editor",
+                                          videoPath: damaged, videoOffset: Double(index), byteCount: 5))
+        }
+        // The second movie's file is missing, so its request can be settled without an encoder.
+        for (index, id) in ["c", "d"].enumerated() {
+            try await store.insert(Moment(id: id, timestamp: old.addingTimeInterval(Double(index + 2)), appName: "Editor",
+                                          videoPath: gone, videoOffset: Double(index), byteCount: 5))
+        }
+        try await store.delete(ids: ["a"], purgeArchivedFrames: true)
+        try await store.delete(ids: ["c"], purgeArchivedFrames: true)
+        let queued = try await store.pendingArchivePurges()
+        XCTAssertEqual(queued, [damaged, gone], "The damaged movie is the first one a pass takes")
+        let report = try await FrameArchiver(store: store, root: root).purgeDeletedFrames(quality: FrameArchive.balancedQuality)
+        XCTAssertNotNil(report.failure, "The movie that could not be rewritten is reported")
+        XCTAssertTrue(report.frames.isEmpty)
+        let pending = try await store.pendingArchivePurges()
+        XCTAssertEqual(pending, [damaged], "The damaged movie stays queued and the one after it is settled")
+        let kept = try await store.moment(id: "b")
+        XCTAssertEqual(kept?.videoPath, damaged)
+    }
 }
