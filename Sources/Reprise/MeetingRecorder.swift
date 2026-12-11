@@ -640,10 +640,12 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
             appendTranscriptionWarning("On-device speech recognition is unavailable for the chosen languages. Check Audio settings.")
             return
         }
-        let directory = url.deletingLastPathComponent().appendingPathComponent(".transcript-\(UUID().uuidString)", isDirectory: true)
-        defer { try? FileManager.default.removeItem(at: directory) }
+        let work: TranscriptionWork
+        do { work = try TranscriptionWork(beside: url) }
+        catch { appendTranscriptionWarning("On-device transcription: \(error.localizedDescription)"); return }
+        defer { work.remove() }
+        let directory = work.directory
         do {
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             // Older systems export chunks from a file; a sealed recording is opened in this
             // private work folder for the duration and removed with it.
             var source = url

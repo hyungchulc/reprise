@@ -1470,7 +1470,8 @@ final class AppModel: ObservableObject {
 
     /// Compresses older screens every ten minutes, faster while a backlog remains, and re-encodes
     /// movies that held deleted screens. Files from before encryption are sealed first, and
-    /// interrupted leftovers are swept once per launch.
+    /// interrupted leftovers are swept once per launch. What an interrupted transcription left is
+    /// looked for on every pass, because it is removed only once it is an hour old.
     private func startArchiving() {
         archiveTask?.cancel()
         archiveTask = Task(priority: .utility) { [weak self] in
@@ -1485,6 +1486,7 @@ final class AppModel: ObservableObject {
                     swept = true
                     _ = try? await self.store.removeUnreferencedMedia()
                 }
+                await self.store.removeAbandonedWork()
                 var waited = 0.0
                 while waited < (backlog ? 5 : 600), !self.archiveRequested {
                     do { try await Task.sleep(for: .seconds(5)) } catch { return }

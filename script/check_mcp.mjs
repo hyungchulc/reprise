@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readdir, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -42,6 +42,11 @@ const call = (method, params) => new Promise((resolve, reject) => {
 try {
   const initialized = await call('initialize', { protocolVersion: '2025-11-25', capabilities: {}, clientInfo: { name: 'Reprise fixture', version: '1' } });
   assert.equal(initialized.serverInfo.name, 'Reprise');
+  // The helper ships inside the app, so it names the app's version.
+  const plist = await readFile(new URL('../Resources/Info.plist', import.meta.url), 'utf8');
+  const version = plist.match(/<key>CFBundleShortVersionString<\/key>\s*<string>([^<]+)<\/string>/)?.[1];
+  assert.ok(version, 'Resources/Info.plist names no version');
+  assert.equal(initialized.serverInfo.version, version, 'RepriseMCP and Resources/Info.plist name different versions');
   child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
   const tools = await call('tools/list', {});
   assert.equal(tools.tools.length, 5);

@@ -54,7 +54,9 @@ What encryption does and does not do:
   Reprise itself. Reprise decrypts in memory to show your memories.
 - A meeting is written unencrypted while it records and is sealed when it stops. On
   macOS 25 and earlier, transcribing a saved meeting briefly decrypts it into a private
-  work folder that is removed afterwards. Otherwise nothing decrypted reaches the disk.
+  work folder that is removed afterwards. If Reprise quits before it removes the folder,
+  it removes it the next time it runs, once the folder is an hour old. Otherwise nothing
+  decrypted reaches the disk.
 - FileVault still protects the whole disk when the Mac is off or locked.
 - If the login keychain is reset or lost, the vault opens only with the recovery key.
   **Settings > Privacy > Encryption > Recovery Key** shows it after your Mac password

@@ -861,6 +861,46 @@ public actor MomentStore {
         return reclaimed
     }
 
+    /// Removes the work folders that interrupted transcriptions left beside recordings and imports,
+    /// which the sweep above does not visit. A work folder holds an unencrypted copy of its recording
+    /// until the transcription ends, and stays behind when Reprise quits midway. A folder that a
+    /// running transcription holds locked is kept however old it looks, as after the Mac slept. So is
+    /// one written within `age`, which a version that does not lock its folder may be using.
+    /// Recordings are never removed here.
+    @discardableResult
+    public func removeAbandonedWork(olderThan age: TimeInterval = 3_600) -> Int64 {
+        let cutoff = Date().addingTimeInterval(-max(600, age))
+        let files = FileManager.default
+        /// The size of a regular file last written before the cutoff; nil for anything else.
+        func abandoned(_ url: URL) -> Int64? {
+            guard let attributes = try? files.attributesOfItem(atPath: url.path), attributes[.type] as? FileAttributeType == .typeRegular,
+                  let modified = attributes[.modificationDate] as? Date, modified < cutoff else { return nil }
+            return (attributes[.size] as? NSNumber)?.int64Value ?? 0
+        }
+        var reclaimed: Int64 = 0
+        for directory in ["meetings", "imports"] {
+            let base = root.appendingPathComponent(directory, isDirectory: true)
+            for name in (try? files.contentsOfDirectory(atPath: base.path)) ?? [] where name.hasPrefix(TranscriptionWork.prefix) {
+                // The folder's own date moves with every chunk a running transcription writes.
+                let folder = base.appendingPathComponent(name, isDirectory: true)
+                guard let attributes = try? files.attributesOfItem(atPath: folder.path), attributes[.type] as? FileAttributeType == .typeDirectory,
+                      let modified = attributes[.modificationDate] as? Date, modified < cutoff,
+                      let contents = try? files.contentsOfDirectory(atPath: folder.path) else { continue }
+                let sizes = contents.map { abandoned(folder.appendingPathComponent($0)) }
+                guard !sizes.contains(where: { $0 == nil }) else { continue }
+                let relative = "\(directory)/\(name)"
+                // Taking the lock shows that no transcription holds it: a process that ended holds none.
+                guard let held = openFolder(relative) else { continue }
+                defer { Darwin.close(held) }
+                guard flock(held, LOCK_EX | LOCK_NB) == 0 else { continue }
+                for file in contents { removeMedia("\(relative)/\(file)") }
+                removeMedia(relative, folder: true)
+                reclaimed += sizes.reduce(Int64(0)) { $0 + ($1 ?? 0) }
+            }
+        }
+        return reclaimed
+    }
+
     /// Every media path a memory points at.
     public func referencedMedia() throws -> Set<String> {
         Set(try selectedIDs("SELECT image_path FROM moments UNION SELECT thumbnail_path FROM moments UNION SELECT video_path FROM moments WHERE video_path IS NOT NULL", []))
@@ -1240,7 +1280,20 @@ public actor MomentStore {
         return VaultCipher.isSealed(data) ? try cipher.open(data) : data
     }
 
-    private func removeMedia(_ path: String) {
+    /// Opens a folder inside the root without following a link on the way; the caller closes it.
+    private func openFolder(_ path: String) -> Int32? {
+        guard let clean = try? normalizedMediaPath(path), !clean.isEmpty else { return nil }
+        var directory = Darwin.dup(rootDescriptor)
+        for component in clean.split(separator: "/").map(String.init) where directory >= 0 {
+            let next = openat(directory, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+            Darwin.close(directory)
+            directory = next
+        }
+        return directory >= 0 ? directory : nil
+    }
+
+    /// Removes one regular file inside the root, or with `folder` one empty folder.
+    private func removeMedia(_ path: String, folder: Bool = false) {
         guard let clean = try? normalizedMediaPath(path), !clean.isEmpty else { return }
         let parts = clean.split(separator: "/").map(String.init)
         var directory = Darwin.dup(rootDescriptor)
@@ -1254,6 +1307,8 @@ public actor MomentStore {
             directory = next
         }
         guard let name = parts.last else { return }
+        // Removing a folder fails by itself for a link, a file or a folder that still holds something.
+        if folder { _ = unlinkat(directory, name, AT_REMOVEDIR); return }
         let file = openat(directory, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         guard file >= 0 else { return }
         defer { Darwin.close(file) }
