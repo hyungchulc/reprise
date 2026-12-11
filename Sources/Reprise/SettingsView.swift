@@ -151,11 +151,18 @@ struct SettingsView: View {
     @ViewBuilder private var privacy: some View {
         Section("Permissions") { PermissionSettings(center: model.permissions) }
         Section("Excluded Applications") {
-            TextEditor(text: Binding(get: { model.settings.excludedBundleIDs.joined(separator: "\n") }, set: { model.settings.excludedBundleIDs = $0.split(separator: "\n").map(String.init) }))
+            PrivacyExclusionEditor(entries: $model.settings.excludedBundleIDs)
                 .font(.system(size: model.preferences.textSize, design: .monospaced)).frame(height: 90).accessibilityLabel("Excluded application bundle IDs")
+            Text("One bundle ID per line. Changes apply when you close Settings.")
+                .repriseFont(.caption).foregroundStyle(.secondary)
             Menu("Exclude Running App") {
                 ForEach(NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular }, id: \.processIdentifier) { app in
-                    Button(app.localizedName ?? "Application") { if let id = app.bundleIdentifier, !model.settings.excludedBundleIDs.contains(id) { model.settings.excludedBundleIDs.append(id) } }
+                    if let id = app.bundleIdentifier {
+                        let alreadyExcluded = CapturePrivacyRules.normalized(model.settings.excludedBundleIDs).contains(id)
+                        Button(app.localizedName ?? id) {
+                            if !alreadyExcluded { model.settings.excludedBundleIDs.append(id) }
+                        }.disabled(alreadyExcluded)
+                    }
                 }
             }
         }
@@ -165,9 +172,10 @@ struct SettingsView: View {
                 .repriseFont(.caption).foregroundStyle(.secondary)
         }
         Section("Private Window Titles") {
-            TextEditor(text: Binding(get: { model.settings.excludedTitleTerms.joined(separator: "\n") }, set: { model.settings.excludedTitleTerms = $0.split(separator: "\n").map(String.init) }))
-                .frame(height: 70).accessibilityLabel("Private window title patterns")
-            Text("Detection depends on the window titles exposed by each app.").repriseFont(.caption).foregroundStyle(.secondary)
+            PrivacyExclusionEditor(entries: $model.settings.excludedTitleTerms)
+                .frame(height: 70).accessibilityLabel("Private window title words and phrases")
+            Text("One word or phrase per line, ignoring case. Detection depends on the window titles exposed by each app.")
+                .repriseFont(.caption).foregroundStyle(.secondary)
         }
     }
 
@@ -382,6 +390,27 @@ struct AISettings: View {
         case .geminiAPI: "Uses a Gemini API key from Google AI Studio, billed by the token or within its free tier. No CLI is needed. Searched screen text and transcripts are sent to Google, which may use them to improve its products while the key is on the free tier."
         default: "Uses your \(kind.displayName) subscription through its CLI. Searched screen text and transcripts are sent to the provider; images and audio stay on this Mac."
         }
+    }
+}
+
+private struct PrivacyExclusionEditor: View {
+    @Binding var entries: [String]
+    @State private var draft: String
+
+    init(entries: Binding<[String]>) {
+        _entries = entries
+        _draft = State(initialValue: entries.wrappedValue.joined(separator: "\n"))
+    }
+
+    var body: some View {
+        TextEditor(text: Binding(get: { draft }, set: { updated in
+                draft = updated
+                let parsed = CapturePrivacyRules.entries(from: updated)
+                if parsed != entries { entries = parsed }
+            }))
+            .onChange(of: entries) { _, entries in
+                draft = CapturePrivacyRules.synchronizedDraft(draft, with: entries)
+            }
     }
 }
 

@@ -217,7 +217,7 @@ struct MCPServerEditor: View {
     @State private var environment: String
     @State private var token: String
     @State private var tools: [MCPToolInfo]?
-    @State private var checking = false
+    @State private var checkRequested = false
     @State private var problem: String?
     @Environment(\.dismiss) private var dismiss
 
@@ -248,18 +248,33 @@ struct MCPServerEditor: View {
                 }
             }
             .formStyle(.grouped).scrollDisabled(true).frame(height: byCommand ? 190 : 165)
-            toolList
+            .disabled(checkRequested)
+            toolList.disabled(checkRequested)
             if let problem { Text(problem).repriseFont(.caption).foregroundStyle(.orange).lineLimit(4) }
             HStack {
-                if !isNew { Button("Remove", role: .destructive) { remove(); dismiss() } }
+                if !isNew { Button("Remove", role: .destructive) { remove(); dismiss() }.disabled(checkRequested) }
                 Spacer()
-                if checking { ProgressView().controlSize(.small) }
-                Button("Check") { Task { await check() } }.disabled(checking || !complete)
+                if checkRequested { ProgressView("Checking server…").controlSize(.small) }
+                Button("Check") { checkRequested = true }.disabled(checkRequested || !complete)
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Save") { store() }.keyboardShortcut(.defaultAction).disabled(!complete)
+                Button("Save") { store() }.keyboardShortcut(.defaultAction).disabled(checkRequested || !complete)
             }
         }
         .padding(20).frame(width: 540)
+        .onChange(of: checkedInput) { _, _ in
+            tools = nil
+            problem = nil
+        }
+        .task(id: checkRequested) {
+            guard checkRequested else { return }
+            await check()
+            if !Task.isCancelled { checkRequested = false }
+        }
+    }
+
+    // A listed tool belongs to the connection that was checked, not to a newly edited server.
+    private var checkedInput: [String] {
+        byCommand ? ["command", server.command, environment] : ["address", server.url, token]
     }
 
     @ViewBuilder private var toolList: some View {
@@ -301,17 +316,17 @@ struct MCPServerEditor: View {
     }
 
     private func check() async {
-        checking = true; problem = nil
+        tools = nil
+        problem = nil
         let (setting, secrets) = current
         let hub = MCPToolHub()
         do {
-            tools = try await hub.connect(setting, secrets: secrets)
+            let found = try await hub.connect(setting, secrets: secrets)
+            if !Task.isCancelled { tools = found }
         } catch {
-            tools = nil
-            problem = error.localizedDescription
+            if !Task.isCancelled { problem = error.localizedDescription }
         }
         await hub.disconnectAll()
-        checking = false
     }
 
     private func store() {

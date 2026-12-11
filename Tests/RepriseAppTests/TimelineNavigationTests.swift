@@ -179,6 +179,79 @@ final class TimelineNavigationTests: XCTestCase {
         XCTAssertEqual(model.search, "")
     }
 
+    @MainActor func testFollowingLatestScreenContinuesWhenMeetingIsNewer() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try AppModel(root: root, keys: testKeys)
+        defer { model.shutdown() }
+        let first = Moment(id: "first-screen", timestamp: Date(timeIntervalSince1970: 10), appName: "Notes")
+        let next = Moment(id: "next-screen", timestamp: Date(timeIntervalSince1970: 20), appName: "Notes")
+        let meeting = Moment(id: "meeting", timestamp: Date(timeIntervalSince1970: 30), appName: "Meeting", kind: "meeting")
+        try await model.store.insert(first)
+        try await model.store.insert(meeting)
+        await model.reload()
+        XCTAssertEqual(model.selection?.id, first.id)
+        XCTAssertEqual(model.stats.newest, meeting.timestamp)
+
+        try await model.store.insert(next)
+        await model.reload(preserve: true)
+        XCTAssertEqual(model.selection?.id, next.id)
+        XCTAssertEqual(model.timelineDate, next.timestamp)
+    }
+
+    @MainActor func testOpeningLatestTimelineRefreshesWindowAndPreservesSearchDraft() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try AppModel(root: root, keys: testKeys)
+        defer { model.shutdown() }
+        let prior = Moment(id: "older", timestamp: Date(timeIntervalSince1970: 1), appName: "Mail")
+        let cached = Moment(id: "cached", timestamp: Date(timeIntervalSince1970: 2), appName: "Notes")
+        let fresh = Moment(id: "fresh", timestamp: Date(timeIntervalSince1970: 3), appName: "Calendar")
+        try await model.store.insert(prior)
+        try await model.store.insert(cached)
+        await model.reload()
+        model.select(prior)
+        model.search = "draft"
+        model.appFilter = "Mail"
+        try await model.store.insert(fresh)
+        await model.reload(preserve: true)
+        XCTAssertEqual(model.selection?.id, prior.id, "Background refresh should respect browsing position")
+
+        await model.openLatestTimeline()
+        XCTAssertEqual(model.selection?.id, fresh.id)
+        XCTAssertEqual(model.timelineDate, fresh.timestamp)
+        XCTAssertEqual(model.moments.first?.id, fresh.id)
+        XCTAssertEqual(model.search, "draft")
+        XCTAssertEqual(model.appFilter, "Mail")
+    }
+
+    @MainActor func testMediaMoveUpdatesBothKindsOfSearchResultsAndTheOpenScreen() throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try AppModel(root: root, keys: testKeys)
+        defer { model.shutdown() }
+        let moved = Moment(id: "moved", appName: "Notes", imagePath: "old.heic", thumbnailPath: "old-thumb.jpg")
+        let unchanged = Moment(id: "unchanged", appName: "Mail", imagePath: "keep.heic")
+        model.moments = [moved, unchanged]
+        model.matchingMoments = [moved]
+        model.aiMatches = [unchanged, moved]
+        model.select(moved)
+        model.refreshDisplayedMedia(affected: [moved.id]) { moment in
+            guard moment.id == moved.id else { return moment }
+            var updated = moment
+            updated.imagePath = ""
+            updated.thumbnailPath = "new-thumb.heic"
+            updated.videoPath = "archive.mov"
+            updated.videoOffset = 45
+            return updated
+        }
+        XCTAssertEqual(model.moments.last, unchanged)
+        XCTAssertEqual(model.matchingMoments.first?.thumbnailPath, "new-thumb.heic")
+        XCTAssertEqual(model.aiMatches?.last?.videoPath, "archive.mov")
+        XCTAssertEqual(model.selection?.videoOffset, 45)
+        XCTAssertEqual(model.timelineDate, moved.timestamp)
+    }
+
     private func temporaryRoot() -> URL { FileManager.default.temporaryDirectory.appendingPathComponent("reprise-timeline-\(UUID().uuidString)") }
 
     @MainActor private func settle(_ condition: () -> Bool) async throws {

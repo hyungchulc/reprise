@@ -257,11 +257,26 @@ struct MemoryExplorerView: View {
                     })
                     .frame(width: size.width, height: size.height, alignment: .bottom)
             }
+        } else if !searchExpanded && !model.showOnboarding {
+            VStack(spacing: 8) {
+                Image(systemName: "rectangle.dashed").font(.title2).accessibilityHidden(true)
+                Text("No screen memories yet").repriseFont(.heading)
+                Text("Use the recording button to start saving screens. You can still search saved meetings.")
+                    .repriseFont().foregroundStyle(.secondary).multilineTextAlignment(.center)
+            }
+            .padding(20)
+            .frame(maxWidth: 340)
+            .modifier(GlassSurface())
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .accessibilityElement(children: .combine)
         }
     }
 
     private func searchSurface(maxHeight: CGFloat) -> some View {
-        VStack(spacing: 0) {
+        let matches = model.asking || !expandedResults ? [] : model.displayedMatches
+        let citations = Dictionary((model.response?.citations ?? []).map { ($0.momentID, $0.label) },
+                                   uniquingKeysWith: { first, _ in first })
+        return VStack(spacing: 0) {
             if expandedResults {
                 MemorySearchResultsView(latestID: latestSearchID, hasHistory: !previousSearchTurns.isEmpty,
                                         maxHeight: maxHeight, contentHeight: $resultHeight) {
@@ -294,9 +309,9 @@ struct MemoryExplorerView: View {
                     }
                     if let message = model.searchNotice { Text(message).repriseFont(.caption).foregroundStyle(.secondary) }
                     if !model.asking {
-                        if !model.displayedMatches.isEmpty {
-                            Text(model.response == nil ? matchCountLabel : "\(model.displayedMatches.count) supporting memories").repriseFont(.caption).foregroundStyle(.secondary)
-                            ForEach(model.displayedMatches.filter { $0.kind == "meeting" }) { moment in
+                        if !matches.isEmpty {
+                            Text(model.response == nil ? matchCountLabel(shown: matches.count) : "\(matches.count) supporting memories").repriseFont(.caption).foregroundStyle(.secondary)
+                            ForEach(matches.filter { $0.kind == "meeting" }) { moment in
                                 // The chosen recording opens in the panel above the bottom bar.
                                 let open = model.openRecording?.id == moment.id
                                 Button {
@@ -318,21 +333,19 @@ struct MemoryExplorerView: View {
                                 Divider()
                             }
                             LazyVGrid(columns: [GridItem(.adaptive(minimum: 180), spacing: 12)], spacing: 14) {
-                                ForEach(model.displayedMatches.filter { $0.kind != "meeting" }) { moment in
+                                ForEach(matches.filter { $0.kind != "meeting" }) { moment in
                                     Button {
                                         Task { await model.openMatch(moment) }
                                         searchFocused = false
                                     } label: {
                                         VStack(alignment: .leading, spacing: 6) {
-                                            Group {
-                                                if moment.kind == "meeting" { Image(systemName: "waveform").font(.system(size: 32)).foregroundStyle(Color.accentColor).frame(maxWidth: .infinity, maxHeight: .infinity).background(.quaternary) }
-                                                else { MemoryImage(path: moment.thumbnailPath, root: model.root, cipher: model.cipher, maxPixels: 480) }
-                                            }.aspectRatio(1.6, contentMode: .fit).clipped()
+                                            MemoryImage(path: moment.thumbnailPath, root: model.root, cipher: model.cipher, maxPixels: 480)
+                                                .aspectRatio(1.6, contentMode: .fit).clipped()
                                                 .overlay { RoundedRectangle(cornerRadius: 4).stroke(moment.id == model.selection?.id ? Color.accentColor : Color.primary.opacity(0.08), lineWidth: moment.id == model.selection?.id ? 2 : 1) }
                                             Text(moment.windowTitle.isEmpty ? moment.appName : moment.windowTitle).repriseFont(.heading).lineLimit(1)
                                             HStack { Text(moment.appName).lineLimit(1); Spacer(); Text(moment.timestamp, format: .dateTime.month(.abbreviated).day().hour().minute()).lineLimit(1) }.repriseFont(.caption).foregroundStyle(.secondary)
-                                            if let citation = model.response?.citations.first(where: { $0.momentID == moment.id }) {
-                                                Text(citation.label).repriseFont(.caption).foregroundStyle(Color.accentColor).lineLimit(2)
+                                            if let label = citations[moment.id] {
+                                                Text(label).repriseFont(.caption).foregroundStyle(Color.accentColor).lineLimit(2)
                                             }
                                         }
                                     }.buttonStyle(.plain).help("Open \(moment.appName) memory")
@@ -390,8 +403,7 @@ struct MemoryExplorerView: View {
         }.modifier(GlassSurface())
     }
 
-    private var matchCountLabel: String {
-        let shown = model.displayedMatches.count
+    private func matchCountLabel(shown: Int) -> String {
         guard let time = model.searchTime else { return "\(shown) memories" }
         if let total = model.searchTimeTotal, total > shown { return "\(time.label) · \(shown) of \(total) memories" }
         return "\(time.label) · \(shown) memories"
@@ -450,10 +462,10 @@ struct MemoryExplorerView: View {
         ZStack {
             HStack(spacing: 8) {
                 HStack(spacing: 0) {
-                    Button { model.skip(1) } label: { Image(systemName: "backward.end").controlCell(width: 34, height: 40) }.help("Back 30 seconds")
-                    Button { playing.toggle() } label: { Image(systemName: playing ? "pause.fill" : "play.fill").controlCell(width: 34, height: 40) }.help("Play memories")
-                    Button { model.skip(-1) } label: { Image(systemName: "forward.end").controlCell(width: 34, height: 40) }.help("Forward 30 seconds")
-                }.padding(.horizontal, 8).modifier(GlassSurface())
+                    Button { model.skip(1) } label: { Image(systemName: "backward.end").controlCell(width: 34, height: 40) }.help("Back 30 seconds").accessibilityLabel("Back 30 seconds")
+                    Button { playing.toggle() } label: { Image(systemName: playing ? "pause.fill" : "play.fill").controlCell(width: 34, height: 40) }.help(playing ? "Pause memories" : "Play memories").accessibilityLabel(playing ? "Pause memories" : "Play memories")
+                    Button { model.skip(-1) } label: { Image(systemName: "forward.end").controlCell(width: 34, height: 40) }.help("Forward 30 seconds").accessibilityLabel("Forward 30 seconds")
+                }.padding(.horizontal, 8).modifier(GlassSurface()).disabled(model.selection == nil)
                 Spacer()
                 HStack(spacing: 0) {
                     if let address = model.selection?.url, let url = URL(string: address) {
@@ -463,11 +475,11 @@ struct MemoryExplorerView: View {
                     Button { searchExpanded.toggle(); searchFocused = searchExpanded } label: { Image(systemName: "magnifyingglass").controlCell(width: 30, height: 40) }
                         .help("Search memory")
                     Button { showText.toggle() } label: { Image(systemName: "text.viewfinder").controlCell(width: 30, height: 40) }
-                        .help("Select screen text")
+                        .help("Select screen text").accessibilityLabel("Select screen text").disabled(model.selection == nil)
                     Button { zoom = zoom == 1 ? 1.5 : 1; pan = .zero } label: {
                         Image(systemName: zoom == 1 ? "plus.magnifyingglass" : "minus.magnifyingglass").controlCell(width: 30, height: 40)
-                    }.help("Zoom memory")
-                    Button { Task { await model.showLatest() } } label: { Image(systemName: "arrow.right.to.line").controlCell(width: 30, height: 40) }
+                    }.help(zoom == 1 ? "Zoom in" : "Reset zoom").accessibilityLabel(zoom == 1 ? "Zoom in" : "Reset zoom").disabled(model.selection == nil)
+                    Button { playing = false; Task { await model.showLatest() } } label: { Image(systemName: "arrow.right.to.line").controlCell(width: 30, height: 40) }
                         .help("Latest memory").accessibilityLabel("Latest memory")
                 }.padding(.horizontal, 8).modifier(GlassSurface())
             }.padding(.horizontal, 18)

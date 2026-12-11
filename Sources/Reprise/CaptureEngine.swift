@@ -95,8 +95,9 @@ final class CaptureEngine: ObservableObject {
                 status = "Screen Recording permission required"
                 return
             }
+            let privacy = CapturePrivacyRules(settings)
             let before = activeContext()
-            if let reason = privacyReason(before, settings: settings) { skip(reason); return }
+            if let reason = privacyReason(before, rules: privacy) { skip(reason); return }
             let content = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true)
             try Task.checkCancellation()
             guard token == generation, pauseReason(settings: settings) == nil else { return }
@@ -105,12 +106,12 @@ final class CaptureEngine: ObservableObject {
                 ?? content.displays.first { $0.displayID == CGMainDisplayID() } ?? content.displays.first
             guard let display else { throw CaptureFailure("No display available.") }
             // Pause for private titles anywhere on this display, including background windows.
-            if content.windows.contains(where: { $0.frame.intersects(display.frame) && isPrivate($0.title ?? "", settings) }) {
+            if content.windows.contains(where: { $0.frame.intersects(display.frame) && privacy.excludes(title: $0.title ?? "") }) {
                 skip("Paused for a private window"); return
             }
             let excluded = content.applications.filter {
                 $0.processID == ProcessInfo.processInfo.processIdentifier || $0.bundleIdentifier == Bundle.main.bundleIdentifier
-                    || settings.excludedBundleIDs.contains($0.bundleIdentifier)
+                    || privacy.excludes(bundleID: $0.bundleIdentifier)
             }
             let filter = SCContentFilter(display: display, excludingApplications: excluded, exceptingWindows: [])
             let configuration = SCStreamConfiguration()
@@ -125,7 +126,7 @@ final class CaptureEngine: ObservableObject {
             configuration.queueDepth = 3
             let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
             guard token == generation, !Task.isCancelled, pauseReason(settings: settings) == nil,
-                  activeContext() == before, privacyReason(before, settings: settings) == nil else { skip("Skipped changed context"); return }
+                  activeContext() == before, privacyReason(before, rules: privacy) == nil else { skip("Skipped changed context"); return }
             let contextKey = "\(display.displayID)|\(before.pid)|\(before.title)"
             // Low-density displays draw text with fewer pixels, so their text is read at full size.
             prepared = try await processor.prepare(image: image, root: root, cipher: store.cipher, settings: settings,
@@ -135,7 +136,7 @@ final class CaptureEngine: ObservableObject {
                 textScaleLimit: pixelScale < 1.5 ? 3_840 : 2_400)
             guard let result = prepared else { skip("Recording, unchanged screen"); return }
             guard token == generation, !Task.isCancelled, pauseReason(settings: settings) == nil,
-                  activeContext() == before, privacyReason(before, settings: settings) == nil else {
+                  activeContext() == before, privacyReason(before, rules: privacy) == nil else {
                 await processor.remove(result, root: root); prepared = nil
                 skip("Skipped changed context"); return
             }
@@ -246,21 +247,18 @@ final class CaptureEngine: ObservableObject {
                               displayID: focusDisplay ?? pointerDisplay ?? CGMainDisplayID(), frontmost: true)
     }
 
-    private func privacyReason(_ context: CaptureContext, settings: CaptureSettings) -> String? {
+    private func privacyReason(_ context: CaptureContext, rules: CapturePrivacyRules) -> String? {
         if context.pid == 0 { return "Paused, no active app" }
         if context.pid == ProcessInfo.processInfo.processIdentifier { return "Paused in Reprise" }
-        if settings.excludedBundleIDs.contains(context.bundleID) { return "Paused for an excluded app" }
-        if isPrivate(context.title, settings) { return "Paused for a private window" }
+        if rules.excludes(bundleID: context.bundleID) { return "Paused for an excluded app" }
+        if rules.excludes(title: context.title) { return "Paused for a private window" }
         let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
-        if windows.contains(where: { isPrivate($0[kCGWindowName as String] as? String ?? "", settings) }) {
+        if windows.contains(where: { rules.excludes(title: $0[kCGWindowName as String] as? String ?? "") }) {
             return "Paused for a private window"
         }
         return nil
     }
 
-    private func isPrivate(_ title: String, _ settings: CaptureSettings) -> Bool {
-        settings.excludedTitleTerms.contains { !$0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && title.localizedCaseInsensitiveContains($0) }
-    }
 }
 
 private struct CaptureContext: Equatable {

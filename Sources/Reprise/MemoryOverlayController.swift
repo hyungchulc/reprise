@@ -8,6 +8,7 @@ final class MemoryOverlayController {
     private let model: AppModel
     private let panel: MemoryPanel
     private var events: Any?
+    private var latestOpeningTask: Task<Void, Never>?
     private var previousApplication: NSRunningApplication?
     private var meetingPanel: NSPanel?
     private var subscriptions = Set<AnyCancellable>()
@@ -116,8 +117,10 @@ final class MemoryOverlayController {
         }.store(in: &subscriptions)
     }
 
-    func show() {
+    func show(jumpToLatest: Bool = true, keepSearchOnly: Bool = false) {
         let wasVisible = panel.isVisible
+        let expanding = model.searchOnly && !keepSearchOnly
+        if expanding { model.searchOnly = false }
         if NSWorkspace.shared.frontmostApplication?.bundleIdentifier != Bundle.main.bundleIdentifier {
             previousApplication = NSWorkspace.shared.frontmostApplication
         }
@@ -142,14 +145,21 @@ final class MemoryOverlayController {
         NSApp.activate(ignoringOtherApps: true)
         updatePresentation()
         model.permissions.refresh()
+        if !jumpToLatest { latestOpeningTask?.cancel() }
+        if jumpToLatest && !model.searchOnly && (!wasVisible || expanding) { openLatest() }
         if !wasVisible {
-            model.dayFilter = nil
-            Task { await model.reload(preserve: true) }
             NotificationCenter.default.post(name: .repriseOverlayShown, object: nil)
         }
     }
 
+    private func openLatest() {
+        latestOpeningTask?.cancel()
+        latestOpeningTask = Task { [weak model] in await model?.openLatestTimeline() }
+    }
+
     func hide() {
+        latestOpeningTask?.cancel()
+        latestOpeningTask = nil
         model.searchOnly = false
         restoreAfterSystemDialog = false
         restorePresentation()
@@ -177,8 +187,8 @@ final class MemoryOverlayController {
     /// always shows the full view.
     func showSearch(only: Bool = false) {
         guard !systemDialogPresented, panel.attachedSheet == nil, !model.showSettings, !model.showOnboarding else { return }
-        if !only || !panel.isVisible { model.searchOnly = only }
-        show()
+        if only && !panel.isVisible { model.searchOnly = true }
+        show(keepSearchOnly: only)
         NotificationCenter.default.post(name: .repriseFocusSearch, object: nil)
     }
 

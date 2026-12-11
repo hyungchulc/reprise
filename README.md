@@ -78,6 +78,8 @@ search still answering is kept), then closes the overlay. Time words such as tod
 yesterday evening, last week or 10월 13일 show that time, spread across it; other
 words search the text inside it.
 Recent conversations restore saved answers and citations without another AI call.
+Opening the full memory overlay starts at the newest saved screen. Opening a citation or
+notification still takes you to that specific memory. Search Only does not jump the timeline.
 Moving through the timeline steps through screens. Recordings sit on a waveform lane
 under it and open in a panel above the bottom bar only when chosen: from the lane, at
 the moment clicked, from search results or from a citation. The panel stays open while

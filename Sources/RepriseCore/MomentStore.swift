@@ -989,14 +989,14 @@ public actor MomentStore {
         return entries
     }
 
-    /// Writes all matches from the requested offset as a JSON array, without loading the entire library.
+    /// Streams one ordered snapshot to a private file, then atomically replaces the chosen destination.
     public func export(to destination: URL, query requestedQuery: MomentQuery) throws {
         let resolvedDestination = destination.standardizedFileURL.resolvingSymlinksInPath()
         guard !["", "-wal", "-shm"].contains(where: { resolvedDestination.path == databaseURL.path + $0 }) else {
             throw MomentStoreError.database("Export cannot overwrite the active library database")
         }
         let temporary = destination.deletingLastPathComponent().appendingPathComponent(".reprise-export-\(UUID().uuidString)")
-        guard FileManager.default.createFile(atPath: temporary.path, contents: nil) else {
+        guard FileManager.default.createFile(atPath: temporary.path, contents: nil, attributes: [.posixPermissions: 0o600]) else {
             throw CocoaError(.fileWriteUnknown)
         }
         defer { try? FileManager.default.removeItem(at: temporary) }
@@ -1006,20 +1006,18 @@ public actor MomentStore {
         encoder.dateEncodingStrategy = .iso8601
         encoder.outputFormatting = [.sortedKeys]
         try handle.write(contentsOf: Data("[".utf8))
-        var query = requestedQuery
-        query.limit = 1_000
-        query.offset = max(0, query.offset)
+        let (predicate, values) = filters(requestedQuery)
+        let statement = try prepare("SELECT \(Self.columns) FROM moments \(predicate) ORDER BY timestamp DESC,id DESC LIMIT -1 OFFSET ?")
+        defer { sqlite3_reset(statement); sqlite3_clear_bindings(statement) }
+        try bind(values + [.integer(Int64(max(0, requestedQuery.offset)))], to: statement)
         var first = true
-        while true {
-            let page = try self.query(query)
-            for moment in page {
-                if !first { try handle.write(contentsOf: Data(",".utf8)) }
-                try handle.write(contentsOf: encoder.encode(moment))
-                first = false
-            }
-            if page.count < query.limit { break }
-            query.offset += page.count
+        while try step(statement) {
+            try Task.checkCancellation()
+            if !first { try handle.write(contentsOf: Data(",".utf8)) }
+            try handle.write(contentsOf: encoder.encode(readMoment(statement)))
+            first = false
         }
+        try Task.checkCancellation()
         try handle.write(contentsOf: Data("]".utf8))
         try handle.synchronize()
         try handle.close()

@@ -221,6 +221,12 @@ final class MomentStoreTests: XCTestCase {
         XCTAssertEqual(moments.last?.id, "m-0")
         XCTAssertEqual(Set(moments.map(\.id)).count, moments.count)
         XCTAssertTrue(moments.allSatisfy { $0.appName == "Export" })
+        let attributes = try FileManager.default.attributesOfItem(atPath: export.path)
+        XCTAssertEqual((attributes[.posixPermissions] as? NSNumber)?.intValue, 0o600,
+                       "Explicit export is plaintext, so it should be readable only by the account that requested it")
+        try await store.export(to: export, query: MomentQuery(text: "needle", appName: "Export", offset: 1_001))
+        let tail = try decoder.decode([Moment].self, from: Data(contentsOf: export))
+        XCTAssertEqual(tail.map(\.id), ["m-1", "m-0"])
         do {
             try await store.export(to: root.appendingPathComponent("library.sqlite"), query: MomentQuery())
             XCTFail("Export overwrote the live database")

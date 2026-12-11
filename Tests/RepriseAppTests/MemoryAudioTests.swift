@@ -45,6 +45,43 @@ final class MemoryAudioTests: XCTestCase {
         XCTAssertFalse(audio.isPlaying)
     }
 
+    @MainActor func testNonDragSliderChangesSeekAndDragSeeksOnlyOnce() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("reprise-audio-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let url = root.appendingPathComponent("silence.wav")
+        let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 8_000, channels: 1))
+        let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_000))
+        buffer.frameLength = 16_000
+        buffer.floatChannelData?[0].initialize(repeating: 0, count: Int(buffer.frameLength))
+        do { let file = try AVAudioFile(forWriting: url, settings: format.settings); try file.write(from: buffer) }
+        var seeks: [Double] = []
+        let audio = MemoryAudioPlayer { item in
+            let player = SeekTrackingPlayer(playerItem: item)
+            player.onSeek = { seeks.append($0) }
+            return player
+        }
+        defer { audio.unload() }
+        await audio.load(moment: Moment(appName: "Meeting", videoPath: url.lastPathComponent, kind: "meeting"),
+                         root: root, cipher: testKeys.cipher)
+        XCTAssertTrue(audio.canPlay, audio.error ?? "Audio unavailable")
+
+        audio.scrub(to: 1)
+        XCTAssertEqual(seeks, [1], "A non-drag slider adjustment must reach the underlying player")
+        audio.togglePlayback()
+        audio.setScrubbing(true)
+        audio.setScrubbing(true)
+        XCTAssertFalse(audio.isPlaying)
+        audio.scrub(to: 1.25)
+        audio.scrub(to: 1.5)
+        XCTAssertEqual(audio.position, 1.5)
+        XCTAssertEqual(seeks, [1], "Drag updates the preview without repeatedly seeking")
+        audio.setScrubbing(false)
+        audio.setScrubbing(false)
+        XCTAssertEqual(seeks, [1, 1.5], "Release commits exactly one seek")
+        XCTAssertTrue(audio.isPlaying, "Repeat editing callbacks must not lose prior playback intent")
+    }
+
     @MainActor func testMissingAndCorruptAudioFailWithoutCrash() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("reprise-audio-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -111,5 +148,16 @@ final class MemoryAudioTests: XCTestCase {
         XCTAssertTrue(model.searchTurns.isEmpty)
         XCTAssertNil(model.response)
         XCTAssertNil(model.restoredSearchDate)
+    }
+}
+
+private final class SeekTrackingPlayer: AVPlayer {
+    var onSeek: (Double) -> Void = { _ in }
+
+    override func play() {}
+    override func pause() {}
+
+    override func seek(to time: CMTime, toleranceBefore: CMTime, toleranceAfter: CMTime) {
+        onSeek(time.seconds)
     }
 }
