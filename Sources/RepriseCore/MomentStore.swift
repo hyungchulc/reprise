@@ -234,7 +234,10 @@ public actor MomentStore {
 
     /// Whether `keys` open the library at `root`. Reads only; a wrong key changes nothing.
     public static func canUnlock(root: URL, keys: VaultKeys) -> Bool {
-        let path = root.appendingPathComponent("library.sqlite").path
+        // NOFOLLOW refuses a link anywhere in the path, so the folder is resolved as it is when the library opens.
+        guard let physicalRoot = realpath(root.standardizedFileURL.resolvingSymlinksInPath().path, nil) else { return false }
+        let path = String(cString: physicalRoot) + "/library.sqlite"
+        free(physicalRoot)
         var connection: OpaquePointer?
         guard sqlite3_open_v2(path, &connection, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX | SQLITE_OPEN_NOFOLLOW, nil) == SQLITE_OK,
               let connection else {
