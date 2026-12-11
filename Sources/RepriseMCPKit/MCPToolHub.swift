@@ -81,6 +81,9 @@ public actor MCPToolHub {
         if server.isCommand {
             let started = try Self.start(server.command, environment: secrets.environment)
             process = started.process; errors = started.errors
+            // A server that stops reading fails the call; without this the write would end Reprise with SIGPIPE.
+            let noSignal: Int32 = 1
+            _ = fcntl(started.input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, noSignal)
             transport = StdioTransport(input: FileDescriptor(rawValue: started.output.fileHandleForReading.fileDescriptor),
                                        output: FileDescriptor(rawValue: started.input.fileHandleForWriting.fileDescriptor))
         } else {
