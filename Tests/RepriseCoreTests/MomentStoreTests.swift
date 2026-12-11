@@ -26,6 +26,17 @@ final class MomentStoreTests: XCTestCase {
         XCTAssertEqual(left, ["two.m4a", "two.system.m4a"], "Only the deleted meeting's own files go")
     }
 
+    /// A transcription that was interrupted keeps its partial text only for a meeting that had none.
+    func testAnInterruptedTranscriptionDoesNotReplaceATranscript() {
+        let fresh = Moment(appName: "Meeting", kind: "meeting")
+        let transcribed = Moment(appName: "Meeting", text: "The whole meeting.", kind: "meeting")
+        XCTAssertTrue(fresh.takesTranscript("The first half", interrupted: true))
+        XCTAssertFalse(transcribed.takesTranscript("The first half", interrupted: true))
+        XCTAssertTrue(transcribed.takesTranscript("A new transcript.", interrupted: false))
+        XCTAssertFalse(transcribed.takesTranscript("", interrupted: false))
+        XCTAssertFalse(fresh.takesTranscript("", interrupted: true))
+    }
+
     func testPersistenceTimeRangeReopeningAndBookmarkCache() async throws {
         let root = try temporaryRoot()
         let store = try MomentStore(root: root, keys: testKeys)
