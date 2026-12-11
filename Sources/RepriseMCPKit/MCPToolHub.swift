@@ -82,8 +82,10 @@ public actor MCPToolHub {
             let started = try Self.start(server.command, environment: secrets.environment)
             process = started.process; errors = started.errors
             // A server that stops reading fails the call; without this the write would end Reprise with SIGPIPE.
-            let noSignal: Int32 = 1
-            _ = fcntl(started.input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, noSignal)
+            guard Self.failsWithoutSignal(started.input.fileHandleForWriting.fileDescriptor) else {
+                Self.stop(process)
+                throw MCPToolFailure("\(server.name) could not start: its input could not be set up.")
+            }
             transport = StdioTransport(input: FileDescriptor(rawValue: started.output.fileHandleForReading.fileDescriptor),
                                        output: FileDescriptor(rawValue: started.input.fileHandleForWriting.fileDescriptor))
         } else {
@@ -186,6 +188,12 @@ public actor MCPToolHub {
         }
         do { try process.run() } catch { throw MCPToolFailure("\(first) could not start: \(error.localizedDescription)") }
         return (process, input, output, errors)
+    }
+
+    /// Makes a write to a pipe whose reader is gone fail instead of ending Reprise. False when that could not be set.
+    static func failsWithoutSignal(_ descriptor: Int32) -> Bool {
+        let noSignal: Int32 = 1
+        return fcntl(descriptor, F_SETNOSIGPIPE, noSignal) != -1
     }
 
     private static func stop(_ process: Process?) {

@@ -48,12 +48,14 @@ public enum ChatGPTSignIn {
         // The handler keeps the process object until Codex exits, so it is reaped and leaves no zombie.
         process.terminationHandler = { finished in withExtendedLifetime(finished) {} }
         do { try process.run() } catch { throw Failure.unavailable(error.localizedDescription) }
-        // If Codex ends early, writing to it throws; without this the write would end Reprise with SIGPIPE.
-        let noSignal: Int32 = 1
-        _ = fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, noSignal)
         defer {
             try? input.fileHandleForWriting.close()
             if process.isRunning { process.terminate() }
+        }
+        // If Codex ends early, writing to it throws; without this the write would end Reprise with SIGPIPE.
+        let noSignal: Int32 = 1
+        guard fcntl(input.fileHandleForWriting.fileDescriptor, F_SETNOSIGPIPE, noSignal) != -1 else {
+            throw Failure.unavailable("The connection to Codex could not be set up.")
         }
         func send(_ message: [String: Any]) throws {
             var line = try JSONSerialization.data(withJSONObject: message)
