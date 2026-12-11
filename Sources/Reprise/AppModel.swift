@@ -273,7 +273,8 @@ final class AppModel: ObservableObject {
     func start() async {
         applyPreferences()
         permissions.refresh()
-        await reload(preferLatest: true)
+        await openLatestTimeline()
+        usages = (try? await store.usage(since: calendar.date(byAdding: .day, value: -30, to: Date()))) ?? usages
         let resumeCapture = UserDefaults.standard.bool(forKey: "resumeCaptureAfterRestart")
         let interrupted = UserDefaults.standard.bool(forKey: Self.captureSessionKey)
         UserDefaults.standard.removeObject(forKey: "resumeCaptureAfterRestart")
@@ -329,26 +330,14 @@ final class AppModel: ObservableObject {
 
     /// `afterCapture` counts only the moments saved since the last count, reading the whole library
     /// at most once a minute: a full count on every capture read the encrypted table each time.
-    func reload(preserve: Bool = false, afterCapture: Bool = false, preferLatest: Bool = false) async {
-        if !preserve || preferLatest { cancelNavigation() }
+    func reload(preserve: Bool = false, afterCapture: Bool = false, refreshOverview: Bool = false) async {
+        if !preserve { cancelNavigation() }
         let navigation = navigationGeneration
         let generation = UUID(); timelineGeneration = generation
         let selectedID = selection?.id
         let priorLatestScreenID = latestScreenID
         let wasAtLatest = selection == nil || (selectedID == priorLatestScreenID && timelineDate == selection?.timestamp)
         do {
-            if preferLatest {
-                // Show the bounded, indexed timeline before counting the whole library.
-                let request = timelineQuery
-                let latest = try await store.query(request)
-                guard !Task.isCancelled, generation == timelineGeneration, navigation == navigationGeneration else { return }
-                if dayFilter == nil { latestScreenID = latest.first?.id }
-                moments = latest
-                selection = latest.first
-                timelineDate = latest.first?.timestamp
-                hasMore = latest.count == request.limit
-                if latest.isEmpty { timelineAxis = MemoryTimelineAxis(entries: []) }
-            }
             let oldCount = stats.momentCount
             let updatedStats: LibraryStats
             if afterCapture, let counted = statsCountedAt, Date().timeIntervalSince(counted) < 60 {
@@ -359,7 +348,7 @@ final class AppModel: ObservableObject {
             }
             guard !Task.isCancelled, generation == timelineGeneration else { return }
             stats = updatedStats
-            if !preferLatest && (!preserve || moments.isEmpty || oldCount != stats.momentCount || (afterCapture && wasAtLatest)) {
+            if !preserve || moments.isEmpty || oldCount != stats.momentCount || (afterCapture && wasAtLatest) {
                 let timelineQuery = self.timelineQuery
                 let latest = try await store.query(timelineQuery)
                 guard !Task.isCancelled, generation == timelineGeneration else { return }
@@ -372,7 +361,7 @@ final class AppModel: ObservableObject {
                 }
             }
             if navigation == navigationGeneration, let date = timelineDate,
-               preferLatest || timelineAxis.entries.isEmpty || oldCount != stats.momentCount
+               refreshOverview || timelineAxis.entries.isEmpty || oldCount != stats.momentCount
                    || priorLatestScreenID != latestScreenID || needsTimelineOverview(at: date) {
                 await refreshTimelineOverview(around: date, generation: navigation)
             }
@@ -393,10 +382,30 @@ final class AppModel: ObservableObject {
     }
 
     /// An ordinary full overlay open also lands here, without clearing an active search.
-    func openLatestTimeline() async {
+    func openLatestTimeline(readLatest: ((MomentQuery) async throws -> [Moment])? = nil) async {
         guard !Task.isCancelled else { return }
         if dayFilter != nil { dayFilter = nil }
-        await reload(preserve: true, preferLatest: true)
+        cancelNavigation()
+        let navigation = navigationGeneration
+        let request = timelineQuery
+        do {
+            // This is explicit navigation: a background stats/capture refresh cannot replace it,
+            // but a newer selection, close, or explicit jump still wins.
+            let latest: [Moment]
+            if let readLatest { latest = try await readLatest(request) }
+            else { latest = try await store.query(request) }
+            guard !Task.isCancelled, navigation == navigationGeneration else { return }
+            latestScreenID = latest.first?.id
+            moments = latest
+            selection = latest.first
+            timelineDate = latest.first?.timestamp
+            hasMore = latest.count == request.limit
+            if latest.isEmpty { timelineAxis = MemoryTimelineAxis(entries: []) }
+            // Reconcile a capture saved after the first query without delaying that preview.
+            await reload(preserve: true, afterCapture: true, refreshOverview: true)
+        } catch {
+            if !Task.isCancelled, navigation == navigationGeneration { self.error = error.localizedDescription }
+        }
     }
 
     /// The explicit Latest button also clears the existing search filters.

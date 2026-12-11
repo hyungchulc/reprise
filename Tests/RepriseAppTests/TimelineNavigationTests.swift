@@ -225,6 +225,60 @@ final class TimelineNavigationTests: XCTestCase {
         XCTAssertEqual(model.appFilter, "Mail")
     }
 
+    @MainActor func testBackgroundRefreshDoesNotSupersedeOpeningLatest() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try AppModel(root: root, keys: testKeys)
+        defer { model.shutdown() }
+        let older = Moment(id: "older", timestamp: Date(timeIntervalSince1970: 1), appName: "Notes")
+        let cached = Moment(id: "cached", timestamp: Date(timeIntervalSince1970: 2), appName: "Notes")
+        let captured = Moment(id: "captured", timestamp: Date(timeIntervalSince1970: 3), appName: "Notes")
+        try await model.store.insert(older)
+        try await model.store.insert(cached)
+        await model.reload()
+        model.select(older)
+        var release: CheckedContinuation<Void, Never>?
+        let opening = Task {
+            await model.openLatestTimeline { request in
+                let snapshot = try await model.store.query(request)
+                await withCheckedContinuation { release = $0 }
+                return snapshot
+            }
+        }
+        try await settle { release != nil }
+        guard let release else { opening.cancel(); return }
+        try await model.store.insert(captured)
+        await model.reload(preserve: true, afterCapture: true)
+        XCTAssertEqual(model.selection?.id, older.id)
+        release.resume()
+        await opening.value
+        XCTAssertEqual(model.selection?.id, captured.id)
+    }
+
+    @MainActor func testManualSelectionSupersedesOpeningLatest() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try AppModel(root: root, keys: testKeys)
+        defer { model.shutdown() }
+        let older = Moment(id: "older", timestamp: Date(timeIntervalSince1970: 1), appName: "Notes")
+        let latest = Moment(id: "latest", timestamp: Date(timeIntervalSince1970: 2), appName: "Notes")
+        try await model.store.insert(older)
+        try await model.store.insert(latest)
+        var release: CheckedContinuation<Void, Never>?
+        let opening = Task {
+            await model.openLatestTimeline { _ in
+                await withCheckedContinuation { release = $0 }
+                return [latest]
+            }
+        }
+        try await settle { release != nil }
+        guard let release else { opening.cancel(); return }
+        model.select(older)
+        release.resume()
+        await opening.value
+        XCTAssertEqual(model.selection?.id, older.id)
+    }
+
     @MainActor func testMediaMoveUpdatesBothKindsOfSearchResultsAndTheOpenScreen() throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
