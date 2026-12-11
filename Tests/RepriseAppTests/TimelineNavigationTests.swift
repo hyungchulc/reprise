@@ -279,6 +279,71 @@ final class TimelineNavigationTests: XCTestCase {
         XCTAssertEqual(model.selection?.id, older.id)
     }
 
+    @MainActor func testAnOlderRecordingLookupDoesNotPinItsPanelToNewNavigation() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try AppModel(root: root, keys: testKeys)
+        defer { model.shutdown() }
+        let nearby = Moment(id: "meeting-screen", timestamp: Date(timeIntervalSince1970: 100), appName: "Notes")
+        let later = Moment(id: "later-screen", timestamp: Date(timeIntervalSince1970: 4000), appName: "Notes")
+        let meeting = Moment(id: "meeting", timestamp: nearby.timestamp, appName: "Meeting", kind: "meeting", audioDuration: 60)
+        try await model.store.insert(nearby)
+        try await model.store.insert(later)
+        await model.reload()
+        var release: CheckedContinuation<Void, Never>?
+        let opened = Task {
+            await model.openRecording(meeting) { _ in
+                await withCheckedContinuation { release = $0 }
+                return nearby
+            }
+        }
+        try await settle { release != nil }
+        guard let release else { opened.cancel(); return }
+        model.select(later)
+        release.resume()
+        await opened.value
+        XCTAssertEqual(model.selection?.id, later.id)
+        XCTAssertNil(model.openRecording, "The old recording must not appear with the newly chosen screen")
+    }
+
+    @MainActor func testRecordingCanOpenFromTheRailWithoutAnyScreens() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try AppModel(root: root, keys: testKeys)
+        defer { model.shutdown() }
+        let start = Date(timeIntervalSince1970: 100)
+        let inside = start.addingTimeInterval(30)
+        let meeting = Moment(id: "meeting", timestamp: start, appName: "Meeting", kind: "meeting", audioDuration: 60)
+        try await model.store.insert(meeting)
+        await model.openRecording(id: meeting.id, at: inside)
+        await model.reload(preserve: true)
+        XCTAssertEqual(model.openRecording?.id, meeting.id)
+        XCTAssertEqual(model.recordingOffset, 30)
+        XCTAssertEqual(model.timelineDate, inside)
+        XCTAssertNil(model.selection)
+    }
+
+    @MainActor func testClosingTheRecordingCancelsItsPendingOpen() async throws {
+        let root = temporaryRoot()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = try AppModel(root: root, keys: testKeys)
+        defer { model.shutdown() }
+        let meeting = Moment(id: "meeting", appName: "Meeting", kind: "meeting")
+        var release: CheckedContinuation<Void, Never>?
+        let opened = Task {
+            await model.openRecording(meeting) { _ in
+                await withCheckedContinuation { release = $0 }
+                return nil
+            }
+        }
+        try await settle { release != nil }
+        guard let release else { opened.cancel(); return }
+        model.closeRecording()
+        release.resume()
+        await opened.value
+        XCTAssertNil(model.openRecording)
+    }
+
     @MainActor func testMediaMoveUpdatesBothKindsOfSearchResultsAndTheOpenScreen() throws {
         let root = temporaryRoot()
         defer { try? FileManager.default.removeItem(at: root) }
