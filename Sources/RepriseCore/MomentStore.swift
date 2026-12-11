@@ -679,6 +679,10 @@ public actor MomentStore {
             for id in Set(ids) {
                 if let moment = try moment(id: id) {
                     media.formUnion([moment.imagePath, moment.thumbnailPath, moment.videoPath ?? ""].filter { !$0.isEmpty })
+                    // A meeting saved with its microphone only keeps the others' audio beside it; that goes with the meeting.
+                    if moment.kind == "meeting", let audio = moment.videoPath, audio.hasSuffix(".mic.m4a") {
+                        media.insert(String(audio.dropLast(".mic.m4a".count)) + ".system.m4a")
+                    }
                     if purgeArchivedFrames, let frame = moment.archivedFrame { movies.insert(frame.path) }
                 }
                 try run("DELETE FROM moments WHERE id=?", [.text(id)])
