@@ -101,6 +101,18 @@ private struct AssistantStatus: View {
     }
 }
 
+/// A growing utterance moves the tail even when its row identity stays the same; a repeated phrase
+/// also moves it if it belongs to a new row.
+struct AssistantTranscriptTail: Equatable {
+    let id: UUID
+    let text: String
+
+    init(_ line: MeetingAssistant.Line) {
+        id = line.id
+        text = line.text
+    }
+}
+
 private struct AssistantTranscript: View {
     let lines: [MeetingAssistant.Line]
     var body: some View {
@@ -114,8 +126,8 @@ private struct AssistantTranscript: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading).padding(12)
             }
-            .onChange(of: lines.last?.text) { _, _ in
-                if let last = lines.last { proxy.scrollTo(last.id, anchor: .bottom) }
+            .onChange(of: lines.last.map(AssistantTranscriptTail.init), initial: true) { _, tail in
+                if let tail { proxy.scrollTo(tail.id, anchor: .bottom) }
             }
         }
     }
@@ -135,6 +147,7 @@ private struct AssistantLineRow: View {
 private struct AssistantAnswers: View {
     let answers: [MeetingAssistant.Answer]
     let open: (Moment) -> Void
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView {
@@ -148,8 +161,10 @@ private struct AssistantAnswers: View {
                 .frame(maxWidth: .infinity, alignment: .leading).padding(12)
             }
             // A new answer shows from its start, where the answer itself is, and stays put while the rest arrives.
-            .onChange(of: answers.last?.id) { _, _ in
-                if let last = answers.last { withAnimation { proxy.scrollTo(last.id, anchor: .top) } }
+            .onChange(of: answers.last?.id, initial: true) { previous, next in
+                guard let next else { return }
+                if previous == next || reduceMotion { proxy.scrollTo(next, anchor: .top) }
+                else { withAnimation { proxy.scrollTo(next, anchor: .top) } }
             }
         }
     }
@@ -254,7 +269,8 @@ private struct AssistantAskBar: View {
             HStack(spacing: 8) {
                 TextField("Ask anything...", text: $assistant.draft).textFieldStyle(.roundedBorder).onSubmit { assistant.askDraft() }
                 Button { assistant.askDraft() } label: { Image(systemName: "arrow.up.circle.fill") }
-                    .buttonStyle(.borderless).disabled(assistant.draft.trimmingCharacters(in: .whitespaces).isEmpty).help("Ask")
+                    .buttonStyle(.borderless).disabled(assistant.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .accessibilityLabel("Ask").help("Ask")
             }
             HStack {
                 Button("Answer Last Question", systemImage: "questionmark.bubble") { assistant.answerLast() }

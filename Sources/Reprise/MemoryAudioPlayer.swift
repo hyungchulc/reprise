@@ -18,6 +18,11 @@ final class MemoryAudioPlayer: ObservableObject {
     private var generation = UUID()
     private var scrubbing = false
     private var resumeAfterScrub = false
+    private let makePlayer: (AVPlayerItem) -> AVPlayer
+
+    init(makePlayer: @escaping (AVPlayerItem) -> AVPlayer = { AVPlayer(playerItem: $0) }) {
+        self.makePlayer = makePlayer
+    }
 
     var canPlay: Bool { player != nil && error == nil && duration > 0 }
 
@@ -45,7 +50,7 @@ final class MemoryAudioPlayer: ObservableObject {
             try Task.checkCancellation()
             guard generation == token else { return }
             let item = AVPlayerItem(asset: asset)
-            let player = AVPlayer(playerItem: item)
+            let player = makePlayer(item)
             self.media = media
             player.actionAtItemEnd = .pause
             self.player = player
@@ -94,11 +99,14 @@ final class MemoryAudioPlayer: ObservableObject {
     }
 
     func scrub(to seconds: Double) {
-        guard seconds.isFinite else { return }
+        guard canPlay, seconds.isFinite else { return }
+        // Keyboard and accessibility adjustments may set the slider without a drag lifecycle.
+        guard scrubbing else { seek(to: seconds); return }
         position = min(duration, max(0, seconds))
     }
 
     func setScrubbing(_ editing: Bool) {
+        guard editing != scrubbing else { return }
         if editing {
             resumeAfterScrub = isPlaying; player?.pause(); isPlaying = false; scrubbing = true
         } else {

@@ -25,11 +25,6 @@ struct MemoryAudioPanel: View {
     @State private var page: Page = .summary
     private enum Page { case summary, transcript }
 
-    private var segments: [TranscriptSegment] { (moment.transcriptSegments ?? []).filter(\.isValid) }
-    private var activeSegment: Int? {
-        segments.indices.last { segments[$0].start <= audio.position && audio.position < segments[$0].end }
-    }
-
     var body: some View { content.modifier(GlassSurface()) }
 
     /// The title row with the recording's actions.
@@ -97,12 +92,16 @@ struct MemoryAudioPanel: View {
                     }
                 Divider().padding(.horizontal, 16)
             } else if transcriptExpanded {
+                let transcript = TranscriptPresentation(segments: moment.transcriptSegments ?? [])
+                let activeSegment = transcript.activeIndex(at: audio.position)
                 ScrollViewReader { proxy in
                     ScrollView {
                         LazyVStack(alignment: .leading, spacing: 10) {
-                            if !segments.isEmpty {
-                                ForEach(segments.indices, id: \.self) { index in
-                                    transcriptRow(index).id(index)
+                            if !transcript.segments.isEmpty {
+                                ForEach(transcript.segments.indices, id: \.self) { index in
+                                    let segment = transcript.segments[index]
+                                    transcriptRow(segment, speakerIndex: transcript.speakerIndexToShow(at: index),
+                                                  isActive: activeSegment == index).id(index)
                                 }
                             } else {
                                 Text(recorder.transcribingMomentID == moment.id && !recorder.transcript.isEmpty ? recorder.transcript : (moment.text.isEmpty ? "No transcript was saved for this recording." : moment.text))
@@ -147,30 +146,24 @@ struct MemoryAudioPanel: View {
     }
 
     /// One timed line, with the speaker's name where the speaker changes.
-    private func transcriptRow(_ index: Int) -> some View {
-        let segment = segments[index]
-        let newSpeaker = segment.speaker != nil && (index == 0 || segments[index - 1].speaker != segment.speaker)
-        return HStack(alignment: .top, spacing: 12) {
+    private func transcriptRow(_ segment: TranscriptSegment, speakerIndex: Int?, isActive: Bool) -> some View {
+        HStack(alignment: .top, spacing: 12) {
             Button { audio.seek(to: segment.start) } label: {
                 Text(Self.timestamp(segment.start)).monospacedDigit().frame(width: 52, alignment: .leading)
             }.foregroundStyle(Color.accentColor).help("Seek to \(Self.timestamp(segment.start))")
                 .accessibilityLabel("Seek transcript to \(Self.timestamp(segment.start))").disabled(!audio.canPlay)
             VStack(alignment: .leading, spacing: 4) {
-                if newSpeaker, let speaker = segment.speaker {
-                    SpeakerChip(name: speaker, color: speakerColor(speaker)) { onRenameSpeaker(speaker, $0) }
+                if let speakerIndex, let speaker = segment.speaker {
+                    SpeakerChip(name: speaker, color: Self.speakerPalette[speakerIndex % Self.speakerPalette.count]) { onRenameSpeaker(speaker, $0) }
                         .disabled(recorder.transcribingMomentID == moment.id)
                 }
                 Text(segment.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
             }
         }.repriseFont().padding(8)
-            .background(activeSegment == index ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(isActive ? Color.accentColor.opacity(0.12) : .clear, in: RoundedRectangle(cornerRadius: 6))
     }
 
-    private func speakerColor(_ speaker: String) -> Color {
-        let palette: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .brown, .indigo]
-        let index = SpeakerLabels.speakers(in: segments).firstIndex(of: speaker) ?? 0
-        return palette[index % palette.count]
-    }
+    private static let speakerPalette: [Color] = [.blue, .orange, .green, .purple, .pink, .teal, .brown, .indigo]
 
     @ViewBuilder private var summaryContent: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -229,6 +222,30 @@ struct MemoryAudioPanel: View {
         let value = Int(min(seconds, 359_999))
         if value >= 3_600 { return String(format: "%d:%02d:%02d", value / 3_600, value / 60 % 60, value % 60) }
         return String(format: "%d:%02d", value / 60, value % 60)
+    }
+}
+
+/// One snapshot per visible transcript render. Playback ticks share its filtered rows,
+/// speaker order and active index rather than re-deriving them in each lazy row.
+struct TranscriptPresentation {
+    let segments: [TranscriptSegment]
+    private let speakerIndices: [String: Int]
+
+    init(segments: [TranscriptSegment]) {
+        let valid = segments.filter(\.isValid)
+        self.segments = valid
+        speakerIndices = Dictionary(uniqueKeysWithValues: SpeakerLabels.speakers(in: valid).enumerated().map { ($0.element, $0.offset) })
+    }
+
+    func activeIndex(at position: Double) -> Int? {
+        // Saved order matters: the last matching row wins, including on overlaps.
+        segments.lastIndex { $0.start <= position && position < $0.end }
+    }
+
+    func speakerIndexToShow(at index: Int) -> Int? {
+        guard let speaker = segments[index].speaker,
+              index == 0 || segments[index - 1].speaker != speaker else { return nil }
+        return speakerIndices[speaker]
     }
 }
 

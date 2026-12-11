@@ -112,8 +112,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         }
         model.applyPreferences()
         explorer = MemoryOverlayController(model: model)
-        observer = NotificationCenter.default.addObserver(forName: .repriseOpenMemory, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.explorer?.show() }
+        observer = NotificationCenter.default.addObserver(forName: .repriseOpenMemory, object: nil, queue: .main) { [weak self] notification in
+            let preserveTimeline = notification.userInfo?["preserveTimeline"] as? Bool == true
+            Task { @MainActor in self?.explorer?.show(jumpToLatest: !preserveTimeline) }
         }
         closeObserver = NotificationCenter.default.addObserver(forName: .repriseCloseMemory, object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.explorer?.hide() }

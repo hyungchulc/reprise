@@ -146,7 +146,10 @@ final class AppModel: ObservableObject {
     @Published var provider: AIProviderConfiguration
     @Published var timeZone = TimeZone.autoupdatingCurrent
     private var queryGeneration = UUID()
+    private var quickMatchTask: Task<Void, Never>?
     private var timelineGeneration = UUID()
+    // LibraryStats.newest also counts meetings, which cannot be selected on the screen timeline.
+    private var latestScreenID: String?
     private var answerGeneration = UUID()
     private var askTask: Task<Void, Never>?
     private var heartbeat: Task<Void, Never>?
@@ -186,12 +189,12 @@ final class AppModel: ObservableObject {
         provider = defaults.data(forKey: "providerSettings").flatMap { try? JSONDecoder().decode(AIProviderConfiguration.self, from: $0) } ?? AIProviderConfiguration()
         providerConfigurations = defaults.data(forKey: "providerConfigurations").flatMap { try? JSONDecoder().decode([String: AIProviderConfiguration].self, from: $0) } ?? [:]
         $search.removeDuplicates().dropFirst().sink { [weak self] _ in
-            guard let self, !self.updatingSearchDraft else { return }
-            if self.searchTurns.isEmpty { self.invalidateAnswer() }
-            else { self.searchError = nil }
-        }.store(in: &subscriptions)
-        $search.removeDuplicates().dropFirst().debounce(for: .milliseconds(220), scheduler: RunLoop.main).sink { [weak self] _ in
-            Task { await self?.refreshMatches() }
+            guard let self else { return }
+            if !self.updatingSearchDraft {
+                if self.searchTurns.isEmpty { self.invalidateAnswer() }
+                else { self.searchError = nil }
+            }
+            self.scheduleQuickMatches(delay: .milliseconds(220))
         }.store(in: &subscriptions)
         $appFilter.removeDuplicates().dropFirst().sink { [weak self] _ in self?.filtersChanged() }.store(in: &subscriptions)
         $mode.removeDuplicates().dropFirst().sink { [weak self] _ in self?.filtersChanged() }.store(in: &subscriptions)
@@ -248,7 +251,7 @@ final class AppModel: ObservableObject {
     func start() async {
         applyPreferences()
         permissions.refresh()
-        await reload()
+        await reload(preferLatest: true)
         let resumeCapture = UserDefaults.standard.bool(forKey: "resumeCaptureAfterRestart")
         let interrupted = UserDefaults.standard.bool(forKey: Self.captureSessionKey)
         UserDefaults.standard.removeObject(forKey: "resumeCaptureAfterRestart")
@@ -304,13 +307,26 @@ final class AppModel: ObservableObject {
 
     /// `afterCapture` counts only the moments saved since the last count, reading the whole library
     /// at most once a minute: a full count on every capture read the encrypted table each time.
-    func reload(preserve: Bool = false, afterCapture: Bool = false) async {
-        if !preserve { cancelNavigation() }
+    func reload(preserve: Bool = false, afterCapture: Bool = false, preferLatest: Bool = false) async {
+        if !preserve || preferLatest { cancelNavigation() }
         let navigation = navigationGeneration
         let generation = UUID(); timelineGeneration = generation
         let selectedID = selection?.id
-        let wasAtLatest = selection == nil || (timelineDate ?? selection?.timestamp) == stats.newest
+        let priorLatestScreenID = latestScreenID
+        let wasAtLatest = selection == nil || (selectedID == priorLatestScreenID && timelineDate == selection?.timestamp)
         do {
+            if preferLatest {
+                // Show the bounded, indexed timeline before counting the whole library.
+                let request = timelineQuery
+                let latest = try await store.query(request)
+                guard !Task.isCancelled, generation == timelineGeneration, navigation == navigationGeneration else { return }
+                if dayFilter == nil { latestScreenID = latest.first?.id }
+                moments = latest
+                selection = latest.first
+                timelineDate = latest.first?.timestamp
+                hasMore = latest.count == request.limit
+                if latest.isEmpty { timelineAxis = MemoryTimelineAxis(entries: []) }
+            }
             let oldCount = stats.momentCount
             let updatedStats: LibraryStats
             if afterCapture, let counted = statsCountedAt, Date().timeIntervalSince(counted) < 60 {
@@ -319,12 +335,13 @@ final class AppModel: ObservableObject {
                 updatedStats = try await store.stats()
                 statsCountedAt = Date()
             }
-            guard generation == timelineGeneration else { return }
+            guard !Task.isCancelled, generation == timelineGeneration else { return }
             stats = updatedStats
-            if !preserve || moments.isEmpty || oldCount != stats.momentCount {
+            if !preferLatest && (!preserve || moments.isEmpty || oldCount != stats.momentCount || (afterCapture && wasAtLatest)) {
                 let timelineQuery = self.timelineQuery
                 let latest = try await store.query(timelineQuery)
-                guard generation == timelineGeneration else { return }
+                guard !Task.isCancelled, generation == timelineGeneration else { return }
+                if navigation == navigationGeneration && dayFilter == nil { latestScreenID = latest.first?.id }
                 let followLatest = wasAtLatest && selectedID == selection?.id
                 if navigation == navigationGeneration && (!preserve || followLatest || latest.contains(where: { $0.id == selection?.id })) {
                     moments = latest
@@ -333,10 +350,16 @@ final class AppModel: ObservableObject {
                 }
             }
             if navigation == navigationGeneration, let date = timelineDate,
-               timelineAxis.entries.isEmpty || oldCount != stats.momentCount || needsTimelineOverview(at: date) {
+               preferLatest || timelineAxis.entries.isEmpty || oldCount != stats.momentCount
+                   || priorLatestScreenID != latestScreenID || needsTimelineOverview(at: date) {
                 await refreshTimelineOverview(around: date, generation: navigation)
             }
-            await refreshMatches()
+            guard !Task.isCancelled, generation == timelineGeneration else { return }
+            // A hidden or blank search has no visible results to refresh on each capture.
+            if searchPresented && (!search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                   || appFilter != nil || dayFilter != nil || mode == "meetings") {
+                await refreshMatches()
+            }
             if !preserve { usages = try await store.usage(since: calendar.date(byAdding: .day, value: -30, to: Date())) }
         } catch { self.error = error.localizedDescription }
     }
@@ -347,25 +370,18 @@ final class AppModel: ObservableObject {
         return request
     }
 
-    /// Latest memory: the newest screen shows at once, then the library is counted behind it. The
-    /// button used to reload first, counting every memory before anything moved, and a scroll in
-    /// the meantime dropped the jump.
+    /// An ordinary full overlay open also lands here, without clearing an active search.
+    func openLatestTimeline() async {
+        guard !Task.isCancelled else { return }
+        if dayFilter != nil { dayFilter = nil }
+        await reload(preserve: true, preferLatest: true)
+    }
+
+    /// The explicit Latest button also clears the existing search filters.
     func showLatest() async {
-        // A day filter limited the loaded screens to that day.
-        let dayLimited = dayFilter != nil
-        search = ""; dayFilter = nil; appFilter = nil
-        cancelNavigation()
-        let navigation = navigationGeneration
-        if dayLimited || moments.first == nil || moments.first?.timestamp != stats.newest {
-            do {
-                let request = timelineQuery
-                let latest = try await store.query(request)
-                guard navigation == navigationGeneration else { return }
-                moments = latest; hasMore = latest.count == request.limit
-            } catch { self.error = error.localizedDescription; return }
-        }
-        selection = moments.first; timelineDate = selection?.timestamp
-        await reload(preserve: true)
+        if !search.isEmpty { search = "" }
+        if appFilter != nil { appFilter = nil }
+        await openLatestTimeline()
     }
 
     /// Time words in the quick search, such as 오늘 or 어제 저녁, read as a time range.
@@ -382,27 +398,59 @@ final class AppModel: ObservableObject {
         return request
     }
 
-    func refreshMatches() async {
-        guard searchTurns.isEmpty else { return }
-        let generation = UUID(); queryGeneration = generation
+    private func cancelQuickMatches() {
+        queryGeneration = UUID()
+        quickMatchTask?.cancel()
+        quickMatchTask = nil
+    }
+
+    private func scheduleQuickMatches(delay: Duration = .zero) {
+        // Invalidate at the edit, before the debounce. An older database read may complete
+        // while the app is waiting to start the new one.
+        cancelQuickMatches()
+        let generation = queryGeneration
+        quickMatchTask = Task { [weak self] in
+            guard let self else { return }
+            defer { if self.queryGeneration == generation { self.quickMatchTask = nil } }
+            if delay > .zero {
+                do { try await Task.sleep(for: delay) } catch { return }
+            }
+            await self.loadQuickMatches(generation: generation)
+        }
+    }
+
+    func refreshMatches(load: ((MomentQuery, Bool) async throws -> ([Moment], Int?))? = nil) async {
+        if let quickMatchTask, load == nil { await quickMatchTask.value; return }
+        cancelQuickMatches()
+        await loadQuickMatches(generation: queryGeneration, load: load)
+    }
+
+    private func loadQuickMatches(generation: UUID, load: ((MomentQuery, Bool) async throws -> ([Moment], Int?))? = nil) async {
+        guard !Task.isCancelled, generation == queryGeneration, !asking, searchTurns.isEmpty else { return }
         do {
             var request = searchQuery
             var items: [Moment], total: Int?
             // A time word alone shows that whole time: distinct activities across it, newest first.
-            if searchTime != nil, request.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                request.limit = 96
+            let timeOnly = searchTime != nil && request.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if timeOnly { request.limit = 96 }
+            if let load { (items, total) = try await load(request, timeOnly) }
+            else if timeOnly {
                 let overview = try await store.activityOverview(request)
                 items = overview.moments.sorted { ($0.timestamp, $0.id) > ($1.timestamp, $1.id) }
                 total = overview.coverage?.totalRecords
             } else { items = try await store.search(request) }
-            guard generation == queryGeneration else { return }
+            guard !Task.isCancelled, generation == queryGeneration, !asking, searchTurns.isEmpty else { return }
             matchingMoments = items; searchTimeTotal = total
-        } catch { if generation == queryGeneration { searchError = error.localizedDescription } }
+        } catch {
+            if !Task.isCancelled, generation == queryGeneration, !asking, searchTurns.isEmpty {
+                searchError = error.localizedDescription
+            }
+        }
     }
 
     private func filtersChanged() {
         invalidateAnswer()
-        Task { await refreshMatches() }
+        scheduleQuickMatches()
     }
 
     func loadMore() async {
@@ -1153,7 +1201,7 @@ final class AppModel: ObservableObject {
     func openMemory(id: String) async {
         searchOnly = false
         searchPresented = false
-        NotificationCenter.default.post(name: .repriseOpenMemory, object: nil)
+        NotificationCenter.default.post(name: .repriseOpenMemory, object: nil, userInfo: ["preserveTimeline": true])
         await openCitation(id)
     }
 
@@ -1267,6 +1315,8 @@ final class AppModel: ObservableObject {
         searchPresented = false
         search = ""; matchingMoments = []
         appFilter = nil; mode = "all"; dayFilter = nil
+        cancelQuickMatches()
+        searchTimeTotal = nil
         cancelNavigation()
     }
 
@@ -1308,7 +1358,7 @@ final class AppModel: ObservableObject {
         return VaultKeys(master: try VaultKeychain.create(root: root, trusting: programs))
     }
 
-    func shutdown() { heartbeat?.cancel(); askTask?.cancel(); scrubTask?.cancel(); archiveTask?.cancel(); rereadTask?.cancel(); meetingDetector.stop() }
+    func shutdown() { cancelQuickMatches(); heartbeat?.cancel(); askTask?.cancel(); scrubTask?.cancel(); archiveTask?.cancel(); rereadTask?.cancel(); meetingDetector.stop() }
 
     /// Work that quitting would cut short: a meeting, live captions or the assistant, an answer, a
     /// summary, an import or a model download.
@@ -1461,6 +1511,15 @@ final class AppModel: ObservableObject {
         return progress.remaining
     }
 
+    /// Media compaction moves paths, not memories. Keep all loaded previews pointing at the
+    /// same stored asset, including search results the user can still open after the move.
+    func refreshDisplayedMedia(affected ids: Set<String>, updating transform: (Moment) -> Moment) {
+        if moments.contains(where: { ids.contains($0.id) }) { moments = moments.map(transform) }
+        if matchingMoments.contains(where: { ids.contains($0.id) }) { matchingMoments = matchingMoments.map(transform) }
+        if let results = aiMatches, results.contains(where: { ids.contains($0.id) }) { aiMatches = results.map(transform) }
+        if let selection, ids.contains(selection.id) { self.selection = transform(selection) }
+    }
+
     /// Re-encodes one batch of old JPEG thumbnails as HEIC and keeps the open timeline pointing at
     /// them. Returns whether more remain.
     private func upgradeThumbnails() async -> Bool {
@@ -1472,8 +1531,7 @@ final class AppModel: ObservableObject {
                 moment.thumbnailPath = path
                 return moment
             }
-            moments = moments.map(updated)
-            if let selection { self.selection = updated(selection) }
+            refreshDisplayedMedia(affected: Set(result.paths.keys), updating: updated)
         }
         return result.remaining
     }
@@ -1507,8 +1565,7 @@ final class AppModel: ObservableObject {
             moment.imagePath = ""; moment.videoPath = frame.videoPath; moment.videoOffset = frame.offset
             return moment
         }
-        moments = moments.map(located)
-        if let selection, moved[selection.id] != nil { self.selection = located(selection) }
+        refreshDisplayedMedia(affected: Set(moved.keys), updating: located)
         if let updated = try? await store.stats() { stats = updated }
         return backlog
     }
