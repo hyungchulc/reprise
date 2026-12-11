@@ -803,8 +803,10 @@ final class MeetingAssistant: ObservableObject {
         catch { return "The tool failed: \(error.localizedDescription)" }
     }
 
+    /// Changes an answer from the task that is writing it. Once that task is stopped the answer
+    /// already says so, and work that was still on its way back must not show it as thinking again.
     private func update(_ id: UUID, _ change: (inout Answer) -> Void) {
-        guard let index = answers.firstIndex(where: { $0.id == id }) else { return }
+        guard !Task.isCancelled, let index = answers.firstIndex(where: { $0.id == id }) else { return }
         change(&answers[index])
     }
 
