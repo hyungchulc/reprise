@@ -748,13 +748,13 @@ enum AIResponseParser {
         guard let payload = structured else { throw AIProviderError.invalidResponse }
         let incomplete = result?["usage_is_incomplete"] as? Bool == true
         let partialCost = incomplete || result?["cost_is_partial"] as? Bool == true
-        let entry = UsageEntry(provider: provider.rawValue, model: servedModel ?? (requestedModel.isEmpty ? "auto" : requestedModel),
-            inputTokens: incomplete ? nil : token(usage?["input_tokens"]), outputTokens: incomplete ? nil : token(usage?["output_tokens"]),
-            costUSD: partialCost ? nil : cost(result?["total_cost_usd"]), durationSeconds: max(0, duration))
-        // Claude counts cached prompt tokens apart from input tokens; all of them fill the context.
+        // Claude counts cached prompt tokens apart from input tokens; all of them were sent and fill the context.
         let sent = incomplete ? nil : token(usage?["input_tokens"]).map {
             $0 + (token(usage?["cache_creation_input_tokens"]) ?? 0) + (token(usage?["cache_read_input_tokens"]) ?? 0)
         }
+        let entry = UsageEntry(provider: provider.rawValue, model: servedModel ?? (requestedModel.isEmpty ? "auto" : requestedModel),
+            inputTokens: sent, outputTokens: incomplete ? nil : token(usage?["output_tokens"]),
+            costUSD: partialCost ? nil : cost(result?["total_cost_usd"]), durationSeconds: max(0, duration))
         let window = (result?["modelUsage"] as? [String: Any])?.values.lazy.compactMap { ($0 as? [String: Any])?["contextWindow"] }.compactMap(token).first
         return AIJSONResult(payload: payload, usage: entry, context: sent.map { AIContextUse(tokens: $0, window: window) })
     }

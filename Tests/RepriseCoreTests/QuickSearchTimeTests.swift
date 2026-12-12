@@ -184,6 +184,13 @@ final class QuickSearchTimeTests: XCTestCase {
         XCTAssertEqual(parsed.context?.fraction ?? 0, 0.020012, accuracy: 0.000001)
     }
 
+    func testClaudeUsageCountsCachedTokensAsInput() throws {
+        let data = Data(#"{"type":"result","subtype":"success","is_error":false,"result":"{\"answer\":\"ok\"}","structured_output":{"answer":"ok"},"usage":{"input_tokens":12,"cache_creation_input_tokens":3000,"cache_read_input_tokens":17000,"output_tokens":40}}"#.utf8)
+        let parsed = try AIResponseParser.structured(data, provider: .claude, requestedModel: "opus", duration: 1)
+        XCTAssertEqual(parsed.usage.inputTokens, 20012)
+        XCTAssertEqual(parsed.usage.outputTokens, 40)
+    }
+
     func testWideScriptsLeadTextRecognition() {
         XCTAssertEqual(ScreenTextLanguages.hints(["en-US", "ko-KR"]), ["ko-KR", "en-US"])
         XCTAssertEqual(ScreenTextLanguages.hints(["sv-SE", "en-US"]), ["sv-SE", "en-US"])
