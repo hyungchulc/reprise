@@ -48,6 +48,28 @@ final class TranscriptMergeTests: XCTestCase {
         XCTAssertEqual(segments.last?.start, 40)
     }
 
+    func testAShortWordHeardInTwoLanguagesIsKeptOnce() {
+        // Both recognizers time the same fifth of a second; the confident one keeps it.
+        let english = [RecognizedSpeech(text: "Yes", start: 10, end: 10.2, confidence: 0.9)]
+        let korean = [RecognizedSpeech(text: "예스", start: 10, end: 10.2, confidence: 0.4)]
+        let once = TranscriptMerge.segments([(locale: "ko-KR", speech: korean), (locale: "en-US", speech: english)])
+        XCTAssertEqual(once.map(\.text), ["Yes"])
+        XCTAssertEqual(once.map(\.locale), ["en-US"])
+        // A short word that only touches the end of the other language's phrase is still kept.
+        let reply = [RecognizedSpeech(text: "네", start: 6.1, end: 6.3, confidence: 0.9)]
+        let neighbors = TranscriptMerge.segments([(locale: "en-US", speech: words("Let's start now", from: 5, confidence: 0.9)), (locale: "ko-KR", speech: reply)])
+        XCTAssertEqual(neighbors.map(\.text), ["Let's start now", "네"])
+        // The tradeoff: half of a phrase has to be audio no other kept phrase claims. A reply timed almost
+        // wholly inside the other language's phrase reads as that audio heard twice, and the weightier stays.
+        let phrase = [RecognizedSpeech(text: "Let's start now", start: 5, end: 6.25, confidence: 0.9)]
+        func merged(replyAt start: Double) -> [String] {
+            let reply = [RecognizedSpeech(text: "네", start: start, end: start + 0.2, confidence: 0.9)]
+            return TranscriptMerge.segments([(locale: "en-US", speech: phrase), (locale: "ko-KR", speech: reply)]).map(\.text)
+        }
+        XCTAssertEqual(merged(replyAt: 6.12), ["Let's start now", "네"])
+        XCTAssertEqual(merged(replyAt: 6.06), ["Let's start now"])
+    }
+
     func testLanguagesWithoutSpacesJoinDirectly() {
         XCTAssertEqual(TranscriptMerge.joiner(for: "ja-JP"), "")
         XCTAssertEqual(TranscriptMerge.joiner(for: "ko-KR"), " ")
