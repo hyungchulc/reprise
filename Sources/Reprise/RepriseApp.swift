@@ -112,6 +112,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             await waitAtMost(5) { await model.capture.stop() }
             await model.meeting.stop()
             model.meeting.cancelTranscription()
+            // The installer can abort before requesting termination. Only the actual AppKit
+            // termination path below permanently closes this process's library.
         }
         model.applyPreferences()
         explorer = MemoryOverlayController(model: model)
@@ -186,12 +188,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard let model = AppRuntime.model else { return .terminateNow }
         model.endCaptureSession(poweringOff: poweringOff)
         model.shutdown(); model.meeting.cancelTranscription()
-        if !model.capture.isRecording && !model.meeting.isRecording && !model.meeting.isBusy { return .terminateNow }
+        captureWatch?.cancel()
         // Return to the main queue before awaiting MainActor capture/audio cleanup.
         // terminateLater can enter a nested AppKit loop inside this dispatch block.
         terminationTask = Task {
             await waitAtMost(5) { await model.capture.stop() }
             await model.meeting.stop()
+            model.meeting.cancelTranscription()
+            // The capture timeout does not bound this barrier: exiting during SQLite work
+            // would tear down SQLCipher while its actor is still in a query.
+            await model.store.closeForShutdown()
             terminationReady = true
             terminationTask = nil
             sender.terminate(nil)
