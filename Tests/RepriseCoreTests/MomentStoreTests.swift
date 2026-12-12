@@ -26,6 +26,25 @@ final class MomentStoreTests: XCTestCase {
         XCTAssertEqual(left, ["two.m4a", "two.system.m4a"], "Only the deleted meeting's own files go")
     }
 
+    /// Two meetings that use one microphone file share the system audio beside it as well.
+    func testSystemAudioBesideASharedMicrophoneFileGoesWithTheLastMeeting() async throws {
+        let root = try temporaryRoot()
+        let store = try MomentStore(root: root, keys: testKeys)
+        let meetings = root.appendingPathComponent("meetings")
+        try FileManager.default.createDirectory(at: meetings, withIntermediateDirectories: true)
+        for name in ["shared.mic.m4a", "shared.system.m4a"] {
+            try Data("audio".utf8).write(to: meetings.appendingPathComponent(name))
+        }
+        try await store.insert(Moment(id: "one", appName: "Meeting", videoPath: "meetings/shared.mic.m4a", kind: "meeting"))
+        try await store.insert(Moment(id: "two", appName: "Meeting", videoPath: "meetings/shared.mic.m4a", kind: "meeting"))
+        try await store.delete(ids: ["one"])
+        var left = try FileManager.default.contentsOfDirectory(atPath: meetings.path).sorted()
+        XCTAssertEqual(left, ["shared.mic.m4a", "shared.system.m4a"], "Both files stay while a meeting still uses them")
+        try await store.delete(ids: ["two"])
+        left = try FileManager.default.contentsOfDirectory(atPath: meetings.path).sorted()
+        XCTAssertEqual(left, [], "Both files go with the last meeting that used them")
+    }
+
     /// A transcription that was interrupted keeps its partial text only for a meeting that had none.
     func testAnInterruptedTranscriptionDoesNotReplaceATranscript() {
         let fresh = Moment(appName: "Meeting", kind: "meeting")
