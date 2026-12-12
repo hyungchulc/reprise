@@ -4,10 +4,12 @@ import Darwin
 
 public enum MomentStoreError: Error, LocalizedError {
     case database(String)
+    case closed
     case invalidMediaPath(String)
     public var errorDescription: String? {
         switch self {
         case .database(let message): return "Library database: \(message)"
+        case .closed: return "Library database is closing"
         case .invalidMediaPath(let path): return "Unsafe library media path: \(path)"
         }
     }
@@ -24,6 +26,7 @@ public actor MomentStore {
     private let root: URL
     private let databaseURL: URL
     private let database: OpaquePointer
+    private var databaseClosed = false
     private let rootDescriptor: Int32
     private var statements: [String: OpaquePointer] = [:]
     private var statementOrder: [String] = []
@@ -359,9 +362,26 @@ public actor MomentStore {
     }
 
     deinit {
-        for statement in statements.values { sqlite3_finalize(statement) }
-        sqlite3_close(database)
+        if !databaseClosed {
+            for statement in statements.values { sqlite3_finalize(statement) }
+            sqlite3_close_v2(database)
+        }
         Darwin.close(rootDescriptor)
+    }
+
+    /// Run on the store actor before the process exits. Its synchronous SQL calls cannot overlap
+    /// this turn, and a capture or refresh that arrives late must not enter SQLCipher again.
+    public func closeForShutdown() {
+        guard !databaseClosed else { return }
+        for statement in statements.values { sqlite3_finalize(statement) }
+        statements.removeAll()
+        statementOrder.removeAll()
+        sqlite3_close_v2(database)
+        databaseClosed = true
+    }
+
+    private func requireOpenDatabase() throws {
+        if databaseClosed { throw MomentStoreError.closed }
     }
 
     /// `textRead` false saves a screen whose text could not be read yet; it is read in the background.
@@ -1119,6 +1139,7 @@ public actor MomentStore {
     }
 
     private func prepare(_ sql: String) throws -> OpaquePointer {
+        try requireOpenDatabase()
         if let statement = statements[sql] {
             statementOrder.removeAll { $0 == sql }
             statementOrder.append(sql)
@@ -1167,6 +1188,7 @@ public actor MomentStore {
     }
 
     private func transaction(_ body: () throws -> Void) throws {
+        try requireOpenDatabase()
         try Self.execute(database, "BEGIN IMMEDIATE")
         do { try body(); try Self.execute(database, "COMMIT") }
         catch { try? Self.execute(database, "ROLLBACK"); throw error }
