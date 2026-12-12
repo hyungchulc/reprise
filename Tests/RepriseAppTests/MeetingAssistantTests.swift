@@ -17,6 +17,19 @@ final class MeetingAssistantTests: XCTestCase {
         XCTAssertEqual(MeetingAssistant.keywords("Quick question: when is the Orion launch now?"), ["launch", "Orion"])
     }
 
+    /// A click on a link hands its address to macOS, so an answer keeps only web links as links.
+    func testAnswerKeepsOnlyWebLinksClickable() {
+        func links(_ text: String) -> [String] { AnswerText.attributed(text).runs.compactMap { $0.link?.absoluteString } }
+        func shown(_ text: String) -> String { String(AnswerText.attributed(text).characters) }
+        XCTAssertEqual(links("See [the notes](https://example.com/notes) and [the site](HTTP://example.com).").map { $0.lowercased() },
+                       ["https://example.com/notes", "http://example.com"])
+        let other = "Open [the folder](file:///Users/me/Library) or [run it](shortcuts://run-shortcut?name=x), then **wait**."
+        XCTAssertEqual(links(other), [])
+        XCTAssertEqual(shown(other), "Open the folder or run it, then wait.")
+        XCTAssertEqual(links("A [page](notes/today) with no web address"), [])
+        XCTAssertEqual(shown("Plain text stays as it is"), "Plain text stays as it is")
+    }
+
     /// The others' question runs from the start of their turn to its end, and never takes in one already answered.
     func testQuestionIsTheirWholeTurnApartFromAnsweredOnes() throws {
         let start = Date()
