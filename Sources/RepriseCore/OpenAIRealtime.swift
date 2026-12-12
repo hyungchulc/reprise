@@ -180,13 +180,20 @@ public enum OpenAIRealtime {
         let detail = error?["message"] as? String ?? HTTPURLResponse.localizedString(forStatusCode: status)
         let apiKey = credential.access == .apiKey
         switch status {
-        case 401, 403:
-            throw Failure(apiKey ? "OpenAI did not accept the API key (\(detail)). Check it in AI & Models > API Keys."
-                                 : "OpenAI did not accept the ChatGPT sign-in (\(detail)). Sign in to Codex again.", code: "unauthorized")
+        case 401, 403: throw refused(status: status, detail: detail, apiKey: apiKey)
         case 429:
             throw Failure(apiKey ? "OpenAI refused the request for your API account: \(detail)" : "Your ChatGPT plan's limit was reached. Try again later. \(detail)", code: "rate_limit")
         default: throw Failure("OpenAI could not start a session: \(detail)", code: error?["code"] as? String ?? "status_\(status)")
         }
+    }
+
+    /// OpenAI turning the key or the sign-in away. Its own words are left out of a 401, and wherever they
+    /// speak of the key or a token, because OpenAI echoes part of it and this text is saved with a recording.
+    static func refused(status: Int, detail: String, apiKey: Bool) -> Failure {
+        let lower = detail.lowercased()
+        let quoted = status == 401 || lower.contains("api key") || lower.contains("token") ? "" : " (\(detail))"
+        return Failure(apiKey ? "OpenAI did not accept the API key\(quoted). Check it in AI & Models > API Keys."
+                              : "OpenAI did not accept the ChatGPT sign-in\(quoted). Sign in to Codex again.", code: "unauthorized")
     }
 
     /// Opens the session's WebSocket. Translation sessions name their model in the address.
