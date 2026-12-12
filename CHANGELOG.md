@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.9.0-alpha.19
+
+- **A long transcript line reaches the summary whole.** A line too long for one part of a meeting summary is sent in pieces instead of being cut, and a long meeting title is cut by the bytes it takes, so every request stays inside the provider's budget.
+- **A long meeting's summary is merged even when no two parts fit the budget together.**
+- **Only web links are clickable in an assistant answer.**
+- **OpenAI's own words are left out when it turns a key or a sign-in away.**
+- **The summary transcript names who spoke each line.**
+- **A short word heard in two languages is kept once.**
+- **A part of the day beside a week or a month stays a search word.**
+- **An Anthropic web answer leaves out what was said before the search.**
+- **Cached prompt tokens count in the input a command-line run reports.**
+- **Captions put a space before a phrase still being heard,** and keep captions that end in a line break.
+
 ## 0.9.0-alpha.18
 
 - **Join passwords stay out of saved addresses.** Saved browser addresses drop meeting join passwords, share keys, session IDs and addresses carried inside them.
