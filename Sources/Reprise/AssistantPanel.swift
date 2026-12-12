@@ -242,9 +242,18 @@ struct AnswerText: View {
         .font(.body).textSelection(.enabled)
     }
 
-    static func styled(_ text: String) -> Text {
+    static func styled(_ text: String) -> Text { Text(attributed(text)) }
+
+    /// The answer with the model's emphasis. Only web links stay links, since a click on one hands its
+    /// address to macOS to open; any other link keeps its words as plain text.
+    static func attributed(_ text: String) -> AttributedString {
         let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        return (try? AttributedString(markdown: text, options: options)).map(Text.init) ?? Text(text)
+        guard var styled = try? AttributedString(markdown: text, options: options) else { return AttributedString(text) }
+        for run in styled.runs {
+            guard let link = run.link, !["http", "https"].contains(link.scheme?.lowercased() ?? "") else { continue }
+            styled[run.range].link = nil
+        }
+        return styled
     }
 
     /// The answer's lines without blank ones, each marked when it is a point.
