@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.0-alpha.18
+
+- **Join passwords stay out of saved addresses.** Saved browser addresses drop meeting join passwords, share keys, session IDs and addresses carried inside them.
+- **A recording opens where you chose, even after a lookup or refresh.** A late lookup no longer leaves its panel over a different screen, and a refresh keeps the timeline cursor on the open recording.
+- **Deleting a meeting removes the other side's audio kept beside it,** unless another meeting still uses that recording.
+- **A transcript survives an interrupted re-transcription.**
+- **A stopped answer stays stopped.**
+- **A tool call with cut-off arguments is refused** instead of run.
+- **Time asleep no longer counts against the audio mix limit,** so a Mac that sleeps mid-mix keeps both sides of the meeting.
+
 ## 0.9.0-alpha.17
 
 - **A deleted screen leaves the movie.** A movie written while one of its screens was deleted is rewritten without that screen on the next cleanup. If one movie cannot be rewritten, the cleanup goes on to the next.
