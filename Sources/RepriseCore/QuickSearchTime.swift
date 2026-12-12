@@ -35,6 +35,8 @@ public struct QuickSearchTime: Equatable, Sendable {
         var used = Array(repeating: false, count: tokens.count)
         var span: Span?
         var hours: (from: Int, to: Int, label: String)?
+        // Where a part of the day stood as a word of its own.
+        var hoursIndex: Int?
 
         func stems(_ word: String) -> [String] {
             [word] + particles.compactMap { word.hasSuffix($0) && word.count > $0.count ? String(word.dropLast($0.count)) : nil }
@@ -99,7 +101,10 @@ public struct QuickSearchTime: Equatable, Sendable {
             }
             if consumed == 0, let match = candidates.lazy.compactMap(single).first, span == nil || match.0 == nil, hours == nil || match.1 == nil {
                 if let found = match.0 { span = found }
-                if let found = match.1 { hours = found }
+                if let found = match.1 {
+                    hours = found
+                    if match.0 == nil { hoursIndex = index }
+                }
                 consumed = 1
             }
             if consumed > 0 {
@@ -148,6 +153,9 @@ public struct QuickSearchTime: Equatable, Sendable {
         if let hours, singleDay, let start = clock(hours.from), let end = clock(hours.to), start < end {
             interval = DateInterval(start: start, end: end)
             label += " " + hours.label
+        } else if !singleDay, let hoursIndex {
+            // Beside a week or a month it narrows nothing, so it stays a word to search for.
+            used[hoursIndex] = false
         }
         let rest = tokens.indices.filter { !used[$0] }.map { tokens[$0] }.joined(separator: " ")
         return QuickSearchTime(interval: interval, label: label, text: rest)
