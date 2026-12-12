@@ -90,23 +90,16 @@ public actor MeetingSummarizer {
             }
             while summaries.count > 1 {
                 // Merge in groups that fit the budget, so even a four-hour meeting ends in one summary.
-                var merged: [[String: Any]] = [], group: [[String: Any]] = [], groupSize = 0
-                func flush() async throws {
-                    guard !group.isEmpty else { return }
-                    if group.count == 1 { merged.append(group[0]); group = []; groupSize = 0; return }
+                var merged: [[String: Any]] = []
+                let sizes = summaries.map { (try? JSONSerialization.data(withJSONObject: $0).count) ?? limit }
+                for range in Self.mergeGroups(sizes, limit: limit) {
+                    let group = Array(summaries[range])
+                    if group.count == 1 { merged.append(group[0]); continue }
                     let input = try JSONSerialization.data(withJSONObject: ["title": String(moment.windowTitle.prefix(200)), "parts": group], options: [.sortedKeys])
                     let result = try await client.generateJSON(input: input, schema: Self.schema, systemPrompt: Self.mergeInstructions, configuration: configuration)
                     usage.append(result.usage)
                     merged.append(try Self.validated(result.payload))
-                    group = []; groupSize = 0
                 }
-                for summary in summaries {
-                    let bytes = (try? JSONSerialization.data(withJSONObject: summary).count) ?? limit
-                    if groupSize + bytes > limit { try await flush() }
-                    group.append(summary); groupSize += bytes
-                }
-                try await flush()
-                guard merged.count < summaries.count else { throw AIProviderError.contextTooLarge }
                 summaries = merged
             }
             let final = summaries[0]
@@ -146,5 +139,19 @@ public actor MeetingSummarizer {
         }
         return ["overview": String(overview.prefix(2_000)), "keyPoints": list("keyPoints", 8),
                 "decisions": list("decisions", 8), "actionItems": list("actionItems", 10)]
+    }
+
+    /// Which neighboring summaries one merge round takes together, by their sizes in bytes. A group fits
+    /// `limit`. When no two neighbors fit, as with long summaries and a small on-device budget, they are
+    /// paired anyway and the provider decides, so a round always ends with fewer summaries than it began with.
+    static func mergeGroups(_ sizes: [Int], limit: Int) -> [Range<Int>] {
+        var groups: [Range<Int>] = [], start = 0, size = 0
+        for (index, bytes) in sizes.enumerated() {
+            if size + bytes > limit, index > start { groups.append(start..<index); start = index; size = 0 }
+            size += bytes
+        }
+        if start < sizes.count { groups.append(start..<sizes.count) }
+        guard sizes.count > 1, groups.count == sizes.count else { return groups }
+        return stride(from: 0, to: sizes.count, by: 2).map { $0..<min($0 + 2, sizes.count) }
     }
 }

@@ -16,6 +16,20 @@ final class OpenAIDiarizationTests: XCTestCase {
         }
     }
 
+    /// A refusal is saved with the recording, so the part of the key that OpenAI echoes stays out of it.
+    func testARefusedKeyOrSignInIsNotQuoted() {
+        let echoed = "Incorrect API key provided: made-up*************1234. You can find your API key at https://platform.openai.com/account/api-keys."
+        for status in [401, 403] {
+            let refusal = OpenAIRealtime.refused(status: status, detail: echoed, apiKey: true)
+            XCTAssertEqual(refusal.message, "OpenAI did not accept the API key. Check it in AI & Models > API Keys.")
+            XCTAssertEqual(refusal.code, "unauthorized")
+        }
+        XCTAssertEqual(OpenAIRealtime.refused(status: 401, detail: "Your authentication token has expired.", apiKey: false).message,
+                       "OpenAI did not accept the ChatGPT sign-in. Sign in to Codex again.")
+        XCTAssertEqual(OpenAIRealtime.refused(status: 403, detail: "Country, region, or territory not supported", apiKey: true).message,
+                       "OpenAI did not accept the API key (Country, region, or territory not supported). Check it in AI & Models > API Keys.")
+    }
+
     func testTurnsAreReadAndEachVoiceGivesOneClip() {
         let turns = OpenAIDiarization.turns(from: ["segments": [
             ["speaker": "A", "start": 0.0, "end": 1.0, "text": "1번 안건입니다."],

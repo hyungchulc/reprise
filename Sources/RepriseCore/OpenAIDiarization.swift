@@ -34,9 +34,7 @@ public enum OpenAIDiarization {
             let detail = error?["message"] as? String ?? HTTPURLResponse.localizedString(forStatusCode: status)
             let apiKey = credential.access == .apiKey
             switch status {
-            case 401, 403:
-                throw OpenAIRealtime.Failure(apiKey ? "OpenAI did not accept the API key (\(detail))." : "OpenAI did not accept the ChatGPT sign-in (\(detail)). Sign in to Codex again.",
-                                             code: "unauthorized")
+            case 401, 403: throw OpenAIRealtime.refused(status: status, detail: detail, apiKey: apiKey)
             case 429:
                 throw OpenAIRealtime.Failure(apiKey ? "OpenAI refused the request for your API account: \(detail)" : "Your ChatGPT plan's limit was reached. Try again later. \(detail)",
                                              code: "rate_limit")
