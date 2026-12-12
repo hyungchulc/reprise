@@ -68,22 +68,15 @@ public actor MeetingSummarizer {
     public func summarize(_ moment: Moment, configuration: AIProviderConfiguration) async throws -> MeetingSummaryResult {
         let lines = Self.lines(moment)
         guard !lines.isEmpty else { throw AIProviderError.invalidInput }
-        let limit = max(2_048, configuration.provider.budget.bytes - 512)
-        var parts: [[String]] = [[]], size = 0
-        for line in lines {
-            let bytes = line.utf8.count + 1
-            if size + bytes > limit, !(parts.last ?? []).isEmpty { parts.append([]); size = 0 }
-            parts[parts.count - 1].append(String(line.prefix(limit / 3)))
-            size += bytes
-        }
+        let title = Self.title(moment.windowTitle)
+        let limit = Self.transcriptLimit(budget: configuration.provider.budget.bytes)
+        let parts = Self.parts(lines, limit: limit)
         var usage: [UsageEntry] = []
         do {
             var summaries: [[String: Any]] = []
             for (index, part) in parts.enumerated() {
                 try Task.checkCancellation()
-                let input = try JSONSerialization.data(withJSONObject: [
-                    "title": String(moment.windowTitle.prefix(200)), "part": index + 1, "parts": parts.count,
-                    "transcript": part.joined(separator: "\n")], options: [.sortedKeys])
+                let input = try Self.request(title: title, part: index + 1, of: parts.count, transcript: part)
                 let result = try await client.generateJSON(input: input, schema: Self.schema, systemPrompt: Self.instructions, configuration: configuration)
                 usage.append(result.usage)
                 summaries.append(try Self.validated(result.payload))
@@ -95,7 +88,7 @@ public actor MeetingSummarizer {
                 for range in Self.mergeGroups(sizes, limit: limit) {
                     let group = Array(summaries[range])
                     if group.count == 1 { merged.append(group[0]); continue }
-                    let input = try JSONSerialization.data(withJSONObject: ["title": String(moment.windowTitle.prefix(200)), "parts": group], options: [.sortedKeys])
+                    let input = try JSONSerialization.data(withJSONObject: ["title": title, "parts": group], options: [.sortedKeys])
                     let result = try await client.generateJSON(input: input, schema: Self.schema, systemPrompt: Self.mergeInstructions, configuration: configuration)
                     usage.append(result.usage)
                     merged.append(try Self.validated(result.payload))
@@ -125,6 +118,81 @@ public actor MeetingSummarizer {
                                          : String(format: "%d:%02d", seconds / 60, seconds % 60)
             return segment.speaker.map { "[\(stamp)] \($0): \(segment.text)" } ?? "[\(stamp)] \(segment.text)"
         }
+    }
+
+    /// The meeting's title as a request carries it: at most 200 characters, and at most 448 bytes as
+    /// written. With the keys and the part numbers that stays inside the 512 bytes kept for the rest
+    /// of a request, however many bytes a character of the title takes.
+    static func title(_ text: String) -> String {
+        var title = "", size = 0
+        for character in text.prefix(200) {
+            size += jsonBytes(character.unicodeScalars)
+            if size > 448 { break }
+            title.append(character)
+        }
+        return title
+    }
+
+    /// How many bytes of a request the transcript may take: the provider's budget less the 512 kept
+    /// for the keys, the part numbers and the title.
+    static func transcriptLimit(budget: Int) -> Int { max(2_048, budget - 512) }
+
+    /// The transcript in parts that each take at most `limit` bytes of a request, with every line in
+    /// one of them. A line too long for a part of its own goes in pieces, so none of it is left out.
+    static func parts(_ lines: [String], limit: Int) -> [[String]] {
+        var parts: [[String]] = [[]], size = 0
+        for line in lines.flatMap({ pieces($0, limit: limit - 2) }) {
+            // The line break after a line is written as two bytes.
+            let bytes = jsonBytes(line.unicodeScalars) + 2
+            if size + bytes > limit, !(parts.last ?? []).isEmpty { parts.append([]); size = 0 }
+            parts[parts.count - 1].append(line)
+            size += bytes
+        }
+        return parts
+    }
+
+    /// `line` in pieces that each take at most `limit` bytes of a request. A piece ends after a space
+    /// in its second half where there is one, and between two characters otherwise. Joined, the pieces
+    /// are the line again.
+    static func pieces(_ line: String, limit: Int) -> [String] {
+        guard jsonBytes(line.unicodeScalars) > limit else { return [line] }
+        var pieces: [String] = [], start = line.startIndex
+        while start < line.endIndex {
+            var end = start, size = 0, space: String.Index?
+            while end < line.endIndex {
+                let character = line[end]
+                let bytes = jsonBytes(character.unicodeScalars)
+                if size + bytes > limit, end > start { break }
+                size += bytes
+                end = line.index(after: end)
+                if character.isWhitespace, size * 2 > limit { space = end }
+            }
+            if end < line.endIndex, let space { end = space }
+            pieces.append(String(line[start..<end]))
+            start = end
+        }
+        return pieces
+    }
+
+    /// The bytes a text takes inside a JSON string as `JSONSerialization` writes it: two for a quote,
+    /// a backslash, a slash or a control character with a short escape, six for any other control
+    /// character.
+    static func jsonBytes<Scalars: Sequence>(_ scalars: Scalars) -> Int where Scalars.Element == Unicode.Scalar {
+        var total = 0
+        for scalar in scalars {
+            switch scalar.value {
+            case 0x22, 0x2F, 0x5C, 0x08, 0x09, 0x0A, 0x0C, 0x0D: total += 2
+            case 0..<0x20: total += 6
+            default: total += UTF8.width(scalar)
+            }
+        }
+        return total
+    }
+
+    /// One part of the transcript as the request sent for it.
+    static func request(title: String, part: Int, of parts: Int, transcript: [String]) throws -> Data {
+        try JSONSerialization.data(withJSONObject: [
+            "title": title, "part": part, "parts": parts, "transcript": transcript.joined(separator: "\n")], options: [.sortedKeys])
     }
 
     static func validated(_ payload: [String: Any]) throws -> [String: Any] {
