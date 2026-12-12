@@ -250,7 +250,7 @@ final class LiveCaptions: ObservableObject {
 
     private func publish() {
         committed = Self.recent(committed)
-        text = Self.recent(committed + volatile)
+        text = Self.recent(Self.shown(committed, volatile))
         touch()
     }
 
@@ -265,11 +265,19 @@ final class LiveCaptions: ObservableObject {
         }
     }
 
+    /// Committed text with the phrase still being heard after it, a space between them inside a line.
+    static func shown(_ committed: String, _ volatile: String) -> String {
+        let joined = committed.isEmpty || volatile.isEmpty || committed.hasSuffix("\n") || committed.hasSuffix(" ")
+        return committed + (joined ? "" : " ") + volatile
+    }
+
     /// The last few hundred characters, cut at a line or word.
     static func recent(_ text: String, limit: Int = 600) -> String {
         guard text.count > limit else { return text }
         let tail = text.suffix(limit)
-        if let cut = tail.firstIndex(of: "\n") ?? tail.firstIndex(of: " ") { return String(tail[tail.index(after: cut)...]) }
+        // A break that ends the text is not a place to cut: nothing would be left to show.
+        let body = tail.dropLast()
+        if let cut = body.firstIndex(of: "\n") ?? body.firstIndex(of: " ") { return String(tail[tail.index(after: cut)...]) }
         return String(tail)
     }
 

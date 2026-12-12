@@ -219,7 +219,14 @@ public enum WebSearch {
                 }
             }
         case .anthropicAPI:
-            for block in object["content"] as? [[String: Any]] ?? [] where block["type"] as? String == "text" {
+            // Text before a search is the model saying what it will look up; the answer follows the last search.
+            let blocks = object["content"] as? [[String: Any]] ?? []
+            let searched = blocks.lastIndex { ["server_tool_use", "web_search_tool_result"].contains($0["type"] as? String ?? "") }
+            var answer = blocks.suffix(from: (searched ?? -1) + 1).filter { $0["type"] as? String == "text" }
+            if answer.allSatisfy({ ($0["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+                answer = blocks.filter { $0["type"] as? String == "text" }
+            }
+            for block in answer {
                 text += block["text"] as? String ?? ""
                 for citation in block["citations"] as? [[String: Any]] ?? [] {
                     if let source = page(title: citation["title"] as? String, url: citation["url"] as? String) { sources.append(source) }
