@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0-alpha.20
+
+- **Quitting no longer crashes while the library is being read.** Before it exits, Reprise now waits for the library query it is running, then closes the library, so a quit or an update install no longer leaves a crash report.
+- **Log out, restart and updates are no longer held up by a paused Reprise.** With nothing recording, Reprise closes its library and agrees to quit at once, instead of answering cancel and quitting by itself a moment later.
+
 ## 0.9.0-alpha.19
 
 - **A long transcript line reaches the summary whole.** A line too long for one part of a meeting summary is sent in pieces instead of being cut, and a long meeting title is cut by the bytes it takes, so every request stays inside the provider's budget.
