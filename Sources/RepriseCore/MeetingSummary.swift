@@ -68,8 +68,8 @@ public actor MeetingSummarizer {
     public func summarize(_ moment: Moment, configuration: AIProviderConfiguration) async throws -> MeetingSummaryResult {
         let lines = Self.lines(moment)
         guard !lines.isEmpty else { throw AIProviderError.invalidInput }
-        let title = String(moment.windowTitle.prefix(200))
-        let limit = Self.transcriptLimit(budget: configuration.provider.budget.bytes, title: title)
+        let title = Self.title(moment.windowTitle)
+        let limit = Self.transcriptLimit(budget: configuration.provider.budget.bytes)
         let parts = Self.parts(lines, limit: limit)
         var usage: [UsageEntry] = []
         do {
@@ -120,11 +120,22 @@ public actor MeetingSummarizer {
         }
     }
 
-    /// How many bytes of a request the transcript may take: the provider's budget less the rest of the
-    /// request, which is the keys, the part numbers and the title.
-    static func transcriptLimit(budget: Int, title: String) -> Int {
-        max(2_048, budget - max(512, 64 + jsonBytes(title.unicodeScalars)))
+    /// The meeting's title as a request carries it: at most 200 characters, and at most 448 bytes as
+    /// written. With the keys and the part numbers that stays inside the 512 bytes kept for the rest
+    /// of a request, however many bytes a character of the title takes.
+    static func title(_ text: String) -> String {
+        var title = "", size = 0
+        for character in text.prefix(200) {
+            size += jsonBytes(character.unicodeScalars)
+            if size > 448 { break }
+            title.append(character)
+        }
+        return title
     }
+
+    /// How many bytes of a request the transcript may take: the provider's budget less the 512 kept
+    /// for the keys, the part numbers and the title.
+    static func transcriptLimit(budget: Int) -> Int { max(2_048, budget - 512) }
 
     /// The transcript in parts that each take at most `limit` bytes of a request, with every line in
     /// one of them. A line too long for a part of its own goes in pieces, so none of it is left out.

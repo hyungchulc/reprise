@@ -17,21 +17,32 @@ final class MeetingSummaryTests: XCTestCase {
     func testALineTooLongForOnePartIsSentWholeInPieces() throws {
         let budget = AIProviderKind.apple.budget.bytes
         let lines = ["[0:00] " + String(repeating: "가", count: 1_300) + " 끝표시", "[9:59] 다음 줄"]
-        // The second title is as long as a title gets, so it takes more of the request than the usual allowance.
-        for title in ["주간 회의", String(repeating: "가", count: 200)] {
-            let limit = MeetingSummarizer.transcriptLimit(budget: budget, title: title)
-            let parts = MeetingSummarizer.parts(lines, limit: limit)
-            XCTAssertGreaterThan(parts.count, 1)
-            XCTAssertEqual(parts.flatMap { $0 }.joined(), lines.joined())
+        let parts = MeetingSummarizer.parts(lines, limit: MeetingSummarizer.transcriptLimit(budget: budget))
+        XCTAssertGreaterThan(parts.count, 1)
+        XCTAssertEqual(parts.flatMap { $0 }.joined(), lines.joined())
+        // Two hundred characters of a title can be far more bytes than its share of a request, so it is cut by bytes.
+        let family = "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}\u{200D}\u{1F466}"
+        for full in ["주간 회의", String(repeating: "가", count: 200), String(repeating: family, count: 200), String(repeating: "\"", count: 200)] {
+            let title = MeetingSummarizer.title(full)
+            XCTAssertFalse(title.isEmpty)
+            XCTAssertTrue(full.hasPrefix(title))
             var sent = ""
             for (index, part) in parts.enumerated() {
                 let request = try MeetingSummarizer.request(title: title, part: index + 1, of: parts.count, transcript: part)
                 XCTAssertLessThanOrEqual(request.count, budget)
                 let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: request) as? [String: Any])
+                XCTAssertEqual(payload["title"] as? String, title)
                 sent += payload["transcript"] as? String ?? ""
             }
             XCTAssertTrue(sent.contains("끝표시"))
             XCTAssertTrue(sent.contains("다음 줄"))
+        }
+        XCTAssertEqual(MeetingSummarizer.title("주간 회의"), "주간 회의")
+        XCTAssertEqual(MeetingSummarizer.title(String(repeating: "가", count: 200)).count, 149)
+        XCTAssertEqual(MeetingSummarizer.title(String(repeating: family, count: 200)).count, 17)
+        // No provider's budget is small enough for the floor under the transcript's share to raise it.
+        for kind in AIProviderKind.allCases {
+            XCTAssertEqual(MeetingSummarizer.transcriptLimit(budget: kind.budget.bytes), kind.budget.bytes - 512)
         }
     }
 
