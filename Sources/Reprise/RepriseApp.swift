@@ -189,6 +189,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.endCaptureSession(poweringOff: poweringOff)
         model.shutdown(); model.meeting.cancelTranscription()
         captureWatch?.cancel()
+        // With nothing to stop, the library closes while AppKit waits here, so log out, restart,
+        // shut down and the updater get a yes, not a cancel followed by a second quit. A store
+        // too busy to close in that time takes the task below, which waits for the same close.
+        if !model.capture.isRecording && !model.meeting.isRecording && !model.meeting.isBusy,
+           model.store.closeForShutdown(waitingAtMost: 2) {
+            return .terminateNow
+        }
         // Return to the main queue before awaiting MainActor capture/audio cleanup.
         // terminateLater can enter a nested AppKit loop inside this dispatch block.
         terminationTask = Task {

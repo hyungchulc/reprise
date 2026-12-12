@@ -380,6 +380,16 @@ public actor MomentStore {
         databaseClosed = true
     }
 
+    /// The same close for a caller that cannot await, such as AppKit asking whether to quit. Says
+    /// whether the close ended within `seconds`; when it did not, the close still runs once the
+    /// store's current work ends. No store method waits for the caller's thread, so blocking that
+    /// thread cannot hold the close back.
+    public nonisolated func closeForShutdown(waitingAtMost seconds: TimeInterval) -> Bool {
+        let closed = DispatchSemaphore(value: 0)
+        Task.detached(priority: .userInitiated) { await self.closeForShutdown(); closed.signal() }
+        return closed.wait(timeout: .now() + max(0, seconds)) == .success
+    }
+
     private func requireOpenDatabase() throws {
         if databaseClosed { throw MomentStoreError.closed }
     }

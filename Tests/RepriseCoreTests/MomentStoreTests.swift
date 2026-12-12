@@ -34,6 +34,26 @@ final class MomentStoreTests: XCTestCase {
         XCTAssertEqual(after.storedBytes, before.storedBytes)
     }
 
+    /// AppKit asks whether to quit on the main thread, where the close cannot be awaited.
+    @MainActor func testClosingFromTheMainThreadWithoutAwaitingStopsLateQueriesAndPreservesSavedRows() async throws {
+        let root = try temporaryRoot()
+        let store = try MomentStore(root: root, keys: testKeys)
+        try await store.insert(Moment(id: "saved-before-quit", appName: "Fixture", byteCount: 32))
+
+        XCTAssertTrue(Thread.isMainThread)
+        XCTAssertTrue(store.closeForShutdown(waitingAtMost: 10), "An idle library closes while the main thread waits")
+        XCTAssertTrue(store.closeForShutdown(waitingAtMost: 10), "A second close has nothing left to do")
+        do {
+            _ = try await store.stats()
+            XCTFail("A late refresh must not query a closed database")
+        } catch MomentStoreError.closed { }
+
+        let reopened = try MomentStore(root: root, keys: testKeys)
+        let after = try await reopened.stats()
+        XCTAssertEqual(after.momentCount, 1)
+        XCTAssertEqual(after.storedBytes, 32)
+    }
+
     /// When mixing fails, a meeting keeps the others' audio in a file of its own. Deleting the meeting removes that too.
     func testDeletingAMeetingRemovesTheSystemAudioKeptBesideIt() async throws {
         let root = try temporaryRoot()
