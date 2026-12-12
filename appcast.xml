@@ -6,6 +6,17 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
     <channel>
         <title>Reprise</title>
         <item>
+            <title>0.9.0-alpha.19</title>
+            <pubDate>Sat, 12 Dec 2026 20:49:47 +0900</pubDate>
+            <link>https://github.com/hyungchulc/reprise</link>
+            <sparkle:fullReleaseNotesLink>https://github.com/hyungchulc/reprise/releases/tag/v0.9.0-alpha.19</sparkle:fullReleaseNotesLink>
+            <sparkle:version>20261212114925</sparkle:version>
+            <sparkle:shortVersionString>0.9.0-alpha.19</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <enclosure url="https://github.com/hyungchulc/reprise/releases/download/v0.9.0-alpha.19/Reprise-0.9.0-alpha.19-arm64.zip" length="13452660" type="application/octet-stream" sparkle:edSignature="NPDNRBsm66sGP9H9lUx/foQypGPeRSy07BU6jchJLVXLXkWHMn+MYIUFiFM0SvCTjTTmbnR3YCKGua0wCkaMBw=="/>
+        </item>
+        <item>
             <title>0.9.0-alpha.18</title>
             <pubDate>Sat, 12 Dec 2026 16:32:37 +0900</pubDate>
             <link>https://github.com/hyungchulc/reprise</link>
@@ -27,20 +38,9 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <enclosure url="https://github.com/hyungchulc/reprise/releases/download/v0.9.0-alpha.17/Reprise-0.9.0-alpha.17-arm64.zip" length="13431748" type="application/octet-stream" sparkle:edSignature="q1xblFXU/G3M7z6NhcvtMrwSkQiJDnQ76RguFiFtC18Vdo0cL5qXoSgwL8Y3hw9znigKtsddR+DvbpYWYI1JDg=="/>
         </item>
-        <item>
-            <title>0.9.0-alpha.16</title>
-            <pubDate>Fri, 11 Dec 2026 19:57:48 +0900</pubDate>
-            <link>https://github.com/hyungchulc/reprise</link>
-            <sparkle:fullReleaseNotesLink>https://github.com/hyungchulc/reprise/releases/tag/v0.9.0-alpha.16</sparkle:fullReleaseNotesLink>
-            <sparkle:version>20261211105630</sparkle:version>
-            <sparkle:shortVersionString>0.9.0-alpha.16</sparkle:shortVersionString>
-            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
-            <enclosure url="https://github.com/hyungchulc/reprise/releases/download/v0.9.0-alpha.16/Reprise-0.9.0-alpha.16-arm64.zip" length="13426798" type="application/octet-stream" sparkle:edSignature="dzt4rTqwEXWjtU6qCuUJQOXhix85beND2so1lT01OlZKrtjuy+VNrDVDY7m3DJcyiOBLcB4u9DccL+qly/lFAQ=="/>
-        </item>
     </channel>
 </rss>
 <!-- sparkle-signatures:
-edSignature: ItaI9Z00oNFLof6hxSkvz+HE+mtGfE3r2GwtGpzMQfX+PMSU7drboOhrNFPZjQwrsGdSp90USumiyWPpukMVCg==
+edSignature: yiRBOiulwsfqZlFiiymhmJTxkZubJqdibf/9wGDXdN9GBpQUGNbnaTW17DSUOi+x0EFYsqkLlAAul4O+vOqNDA==
 length: 3248
 -->
