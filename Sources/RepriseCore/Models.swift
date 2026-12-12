@@ -37,6 +37,12 @@ extension Moment {
         return (path, offset)
     }
     public var hasScreenImage: Bool { kind == "screen" && (!imagePath.isEmpty || archivedFrame != nil) }
+
+    /// Whether newly transcribed text replaces what this meeting has. A transcription that was
+    /// interrupted keeps what it heard only for a meeting without a transcript; it never replaces one.
+    public func takesTranscript(_ text: String, interrupted: Bool) -> Bool {
+        !text.isEmpty && !(interrupted && !self.text.isEmpty)
+    }
 }
 
 public struct TranscriptSegment: Codable, Hashable, Sendable {
