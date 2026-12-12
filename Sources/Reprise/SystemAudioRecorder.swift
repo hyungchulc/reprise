@@ -279,7 +279,8 @@ private final class SystemAudioExport {
                     }
                 }
                 timeout = Task { [weak self] in
-                    do { try await Task.sleep(for: .seconds(120)) } catch { return }
+                    // Time asleep is not time spent exporting: a Mac that slept mid-mix must not wake to a timeout.
+                    do { try await Task.sleep(for: .seconds(120), clock: SuspendingClock()) } catch { return }
                     self?.cancel(error: SystemAudioFailure("Audio export timed out."))
                 }
             }

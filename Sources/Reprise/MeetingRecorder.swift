@@ -324,9 +324,16 @@ final class MeetingRecorder: NSObject, ObservableObject, AVAudioRecorderDelegate
             await speechModels.unload()
         }
         do {
-            let note = transcriptionWarnings.isEmpty ? nil : transcriptionWarnings.joined(separator: " ")
-            try await store.updateTranscript(id: moment.id, text: transcript.isEmpty ? moment.text : transcript,
-                segments: transcript.isEmpty ? (moment.transcriptSegments ?? []) : transcriptSegments, note: note)
+            // Transcribing again and being interrupted must not swap a whole transcript for part of one.
+            let replaces = moment.takesTranscript(transcript, interrupted: transcriptionCancelled)
+            var note = transcriptionWarnings.isEmpty ? nil : transcriptionWarnings.joined(separator: " ")
+            if !replaces, !transcript.isEmpty {
+                let kept = "Transcription stopped before it finished. The earlier transcript was kept."
+                note = kept
+                appendWarning(kept)
+            }
+            try await store.updateTranscript(id: moment.id, text: replaces ? transcript : moment.text,
+                segments: replaces ? transcriptSegments : (moment.transcriptSegments ?? []), note: note)
             lastSavedMoment = try await store.moment(id: moment.id)
         } catch { appendWarning("Could not save transcript: \(error.localizedDescription)") }
     }

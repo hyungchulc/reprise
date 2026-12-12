@@ -134,7 +134,7 @@ public actor MCPToolHub {
     /// Calls a tool with the model's JSON arguments and returns its text for the model.
     public func call(_ server: UUID, tool: String, arguments: String, timeout: Double = 60) async throws -> String {
         guard let connection = connections[server] else { throw MCPToolFailure("The server is not connected.") }
-        let values = (try? JSONDecoder().decode([String: Value].self, from: Data(arguments.utf8))) ?? [:]
+        let values = try Self.decoded(arguments)
         let result = try await Self.within(timeout, "The tool did not finish within \(Int(timeout)) seconds.") {
             try await connection.client.callTool(name: tool, arguments: values)
         }
@@ -149,6 +149,17 @@ public actor MCPToolHub {
         }.joined(separator: "\n")
         let bounded = text.count > 8_000 ? String(text.prefix(8_000)) + "\n[cut off]" : text
         return result.isError == true ? "The tool reported an error: \(bounded)" : bounded
+    }
+
+    /// The model's JSON arguments. None at all means a call without arguments; anything else that is
+    /// not a JSON object is refused, so a call that was cut off does not run the tool with none.
+    static func decoded(_ arguments: String) throws -> [String: Value] {
+        let text = arguments.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty { return [:] }
+        guard let values = try? JSONDecoder().decode([String: Value].self, from: Data(text.utf8)) else {
+            throw MCPToolFailure("The arguments were not complete JSON, so the tool was not called.")
+        }
+        return values
     }
 
     public func disconnect(_ id: UUID) async {

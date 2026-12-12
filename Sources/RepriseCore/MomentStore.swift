@@ -675,15 +675,25 @@ public actor MomentStore {
     public func delete(ids: [String], purgeArchivedFrames: Bool = false) throws {
         var media = Set<String>()
         var movies = Set<String>()
+        // The others' audio kept beside a meeting's microphone file, by that microphone file.
+        var beside: [String: String] = [:]
         try transaction {
             for id in Set(ids) {
                 if let moment = try moment(id: id) {
                     media.formUnion([moment.imagePath, moment.thumbnailPath, moment.videoPath ?? ""].filter { !$0.isEmpty })
+                    // A meeting saved with its microphone only keeps the others' audio beside it. No row names
+                    // that file, so it goes when the last meeting using the microphone file has gone.
+                    if moment.kind == "meeting", let audio = moment.videoPath, audio.hasSuffix(".mic.m4a") {
+                        beside[audio] = String(audio.dropLast(".mic.m4a".count)) + ".system.m4a"
+                    }
                     if purgeArchivedFrames, let frame = moment.archivedFrame { movies.insert(frame.path) }
                 }
                 try run("DELETE FROM moments WHERE id=?", [.text(id)])
             }
             media = try media.filter { try !isReferenced($0) }
+            for (audio, system) in beside where media.contains(audio) {
+                if try !isReferenced(system) { media.insert(system) }
+            }
             for movie in movies where !media.contains(movie) { try requestPurge(of: movie) }
         }
         for id in ids { forget(id) }
