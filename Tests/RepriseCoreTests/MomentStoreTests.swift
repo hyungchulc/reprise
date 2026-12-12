@@ -34,6 +34,52 @@ final class MomentStoreTests: XCTestCase {
         XCTAssertEqual(after.storedBytes, before.storedBytes)
     }
 
+    /// AppKit asks whether to quit on the main thread, where the close cannot be awaited.
+    @MainActor func testClosingFromTheMainThreadWithoutAwaitingStopsLateQueriesAndPreservesSavedRows() async throws {
+        let root = try temporaryRoot()
+        let store = try MomentStore(root: root, keys: testKeys)
+        try await store.insert(Moment(id: "saved-before-quit", appName: "Fixture", byteCount: 32))
+
+        XCTAssertTrue(store.closeForShutdown(waitingAtMost: 10), "An idle library closes while the main thread waits")
+        XCTAssertTrue(store.closeForShutdown(waitingAtMost: 10), "A second close has nothing left to do")
+        do {
+            _ = try await store.stats()
+            XCTFail("A late refresh must not query a closed database")
+        } catch MomentStoreError.closed { }
+
+        let reopened = try MomentStore(root: root, keys: testKeys)
+        let after = try await reopened.stats()
+        XCTAssertEqual(after.momentCount, 1)
+        XCTAssertEqual(after.storedBytes, 32)
+    }
+
+    /// A library still at work when AppKit asks is not closed under that work. The wait says no,
+    /// the work ends on an open library, and the close that the quit then awaits still lands.
+    @MainActor func testABusyLibraryOutlastsTheMainThreadsWaitAndClosesAfterItsWork() async throws {
+        let root = try temporaryRoot()
+        let store = try MomentStore(root: root, keys: testKeys)
+        try await store.insert(Moment(id: "saved-before-quit", appName: "Fixture", byteCount: 32))
+
+        let entered = DispatchSemaphore(value: 0), release = DispatchSemaphore(value: 0)
+        let work = Task.detached { try await holdLibrary(store, entered: entered, release: release) }
+        XCTAssertTrue(arrives(entered, within: 30), "The fixture holds the store's actor")
+        XCTAssertFalse(store.closeForShutdown(waitingAtMost: 0.2), "A busy library does not close within the wait")
+        release.signal()
+        let read = try await work.value
+        XCTAssertEqual(read.storedBytes, 32, "Work that was running reads an open library to its end")
+
+        await store.closeForShutdown()
+        do {
+            _ = try await store.stats()
+            XCTFail("A late refresh must not query a closed database")
+        } catch MomentStoreError.closed { }
+
+        let reopened = try MomentStore(root: root, keys: testKeys)
+        let after = try await reopened.stats()
+        XCTAssertEqual(after.momentCount, 1)
+        XCTAssertEqual(after.storedBytes, 32)
+    }
+
     /// When mixing fails, a meeting keeps the others' audio in a file of its own. Deleting the meeting removes that too.
     func testDeletingAMeetingRemovesTheSystemAudioKeptBesideIt() async throws {
         let root = try temporaryRoot()
@@ -364,4 +410,16 @@ final class MomentStoreTests: XCTestCase {
         work.remove()
         XCTAssertEqual(try files.contentsOfDirectory(atPath: meetings.path), ["kept.m4a"])
     }
+}
+
+/// Stands in for work that holds the library, such as a long prune: it stays on the store's actor
+/// until released, then reads once more, as that work would.
+private func holdLibrary(_ store: isolated MomentStore, entered: DispatchSemaphore, release: DispatchSemaphore) throws -> LibraryStats {
+    entered.signal()
+    release.wait()
+    return try store.stats()
+}
+
+private func arrives(_ semaphore: DispatchSemaphore, within seconds: TimeInterval) -> Bool {
+    semaphore.wait(timeout: .now() + seconds) == .success
 }
