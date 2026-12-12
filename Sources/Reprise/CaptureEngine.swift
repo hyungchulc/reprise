@@ -154,10 +154,12 @@ final class CaptureEngine: ObservableObject {
             lastError = result.ocrWarning
             status = isRecording ? "Recording" : "Captured"
             // Storage limits are enforced periodically without adding another background queue.
-            if capturedCount == 1 || capturedCount % 20 == 0 {
+            if !Task.isCancelled && token == generation && (capturedCount == 1 || capturedCount % 20 == 0) {
                 let gb = settings.storageLimitGB.isFinite ? max(0.1, min(settings.storageLimitGB, 10000)) : 10
                 _ = try await store.prune(retentionDays: max(1, settings.retentionDays), maxBytes: Int64(gb * 1_000_000_000))
             }
+        } catch MomentStoreError.closed {
+            if let prepared { await processor.remove(prepared, root: root) }
         } catch is CancellationError {
             if let prepared { await processor.remove(prepared, root: root) }
         } catch {
