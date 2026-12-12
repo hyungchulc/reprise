@@ -10,6 +10,30 @@ final class MomentStoreTests: XCTestCase {
         return root
     }
 
+    func testClosingTheLibraryStopsLateStorageQueriesAndPreservesSavedRows() async throws {
+        let root = try temporaryRoot()
+        let store = try MomentStore(root: root, keys: testKeys)
+        try await store.insert(Moment(id: "saved-before-quit", appName: "Fixture", byteCount: 32))
+        let before = try await store.stats()
+        XCTAssertEqual(before.storedBytes, 32)
+
+        await store.closeForShutdown()
+        await store.closeForShutdown()  // Both normal quit and the updater can ask to close.
+        do {
+            _ = try await store.stats(after: before)
+            XCTFail("A late refresh must not query a closed database")
+        } catch MomentStoreError.closed { }
+        do {
+            _ = try await store.prune(retentionDays: 1, maxBytes: 1)
+            XCTFail("A late prune must not query or modify a closed database")
+        } catch MomentStoreError.closed { }
+
+        let reopened = try MomentStore(root: root, keys: testKeys)
+        let after = try await reopened.stats()
+        XCTAssertEqual(after.momentCount, 1)
+        XCTAssertEqual(after.storedBytes, before.storedBytes)
+    }
+
     /// When mixing fails, a meeting keeps the others' audio in a file of its own. Deleting the meeting removes that too.
     func testDeletingAMeetingRemovesTheSystemAudioKeptBesideIt() async throws {
         let root = try temporaryRoot()
