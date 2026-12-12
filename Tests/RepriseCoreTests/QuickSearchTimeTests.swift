@@ -40,6 +40,16 @@ final class QuickSearchTimeTests: XCTestCase {
         XCTAssertEqual(parse("어젯밤")?.interval.end, day(10, 14, 4))
     }
 
+    func testAPartOfTheDayBesideAWeekOrMonthStaysASearchWord() {
+        let week = parse("지난주 저녁 회의")
+        XCTAssertEqual(week?.interval, DateInterval(start: day(10, 5), end: day(10, 12)))
+        XCTAssertEqual(week?.label, "Last week")
+        XCTAssertEqual(week?.text, "저녁 회의")
+        XCTAssertEqual(parse("last month morning standup")?.text, "morning standup")
+        // Beside a day it still narrows the time and leaves the search words.
+        XCTAssertEqual(parse("어제 저녁 회의")?.text, "회의")
+    }
+
     func testEverydayWordsStayTextSearches() {
         for text in ["회의", "budget forecast", "점심 메뉴", "good morning", "13일", ""] { XCTAssertNil(parse(text), text) }
     }
@@ -172,6 +182,13 @@ final class QuickSearchTimeTests: XCTestCase {
         let parsed = try AIResponseParser.structured(data, provider: .claude, requestedModel: "opus", duration: 1)
         XCTAssertEqual(parsed.context, AIContextUse(tokens: 20012, window: 1_000_000))
         XCTAssertEqual(parsed.context?.fraction ?? 0, 0.020012, accuracy: 0.000001)
+    }
+
+    func testClaudeUsageCountsCachedTokensAsInput() throws {
+        let data = Data(#"{"type":"result","subtype":"success","is_error":false,"result":"{\"answer\":\"ok\"}","structured_output":{"answer":"ok"},"usage":{"input_tokens":12,"cache_creation_input_tokens":3000,"cache_read_input_tokens":17000,"output_tokens":40}}"#.utf8)
+        let parsed = try AIResponseParser.structured(data, provider: .claude, requestedModel: "opus", duration: 1)
+        XCTAssertEqual(parsed.usage.inputTokens, 20012)
+        XCTAssertEqual(parsed.usage.outputTokens, 40)
     }
 
     func testWideScriptsLeadTextRecognition() {

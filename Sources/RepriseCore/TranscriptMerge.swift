@@ -107,22 +107,29 @@ public enum TranscriptMerge {
 
     /// Weighted interval scheduling: the heaviest set of phrases whose audio does not overlap.
     static func select(_ phrases: [Phrase]) -> [Phrase] {
-        let sorted = phrases.sorted { ($0.end, $0.start, $0.locale) < ($1.end, $1.start, $1.locale) }
+        // Neighbors may share `overlapTolerance` of audio, half from each. A phrase gives up at most a
+        // quarter of itself at each edge, so half of it stays its own: two short phrases over the same
+        // audio overlap, and so does a short phrase timed almost wholly inside a longer one.
+        let entries = phrases.map { phrase -> (phrase: Phrase, start: Double, end: Double) in
+            let give = min(overlapTolerance / 2, max(0, phrase.end - phrase.start) / 4)
+            return (phrase, phrase.start + give, phrase.end - give)
+        }
+        let sorted = entries.sorted { ($0.end, $0.start, $0.phrase.locale) < ($1.end, $1.start, $1.phrase.locale) }
         var best = [Double](repeating: 0, count: sorted.count + 1)
         var compatible = [Int](repeating: 0, count: sorted.count)
-        for (index, phrase) in sorted.enumerated() {
+        for (index, entry) in sorted.enumerated() {
             var low = 0, high = index
             while low < high {
                 let middle = (low + high) / 2
-                if sorted[middle].end <= phrase.start + overlapTolerance { low = middle + 1 } else { high = middle }
+                if sorted[middle].end <= entry.start { low = middle + 1 } else { high = middle }
             }
             compatible[index] = low
-            best[index + 1] = max(best[index], phrase.weight + best[low])
+            best[index + 1] = max(best[index], entry.phrase.weight + best[low])
         }
         var chosen: [Phrase] = []
         var index = sorted.count
         while index > 0 {
-            let phrase = sorted[index - 1]
+            let phrase = sorted[index - 1].phrase
             if phrase.weight + best[compatible[index - 1]] >= best[index - 1] {
                 chosen.append(phrase)
                 index = compatible[index - 1]

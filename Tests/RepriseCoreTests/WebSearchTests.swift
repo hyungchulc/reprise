@@ -68,6 +68,20 @@ final class WebSearchTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "x-goog-api-key"), "k")
     }
 
+    /// What the model says before it searches is not part of the answer.
+    func testAnthropicAnswerLeavesOutWhatWasSaidBeforeTheSearch() throws {
+        let answer = try WebSearch.apiResult(.anthropicAPI, object("""
+        {"content":[{"type":"text","text":"I'll look up the weather in Seoul."},{"type":"server_tool_use","name":"web_search"},{"type":"web_search_tool_result","content":[]},{"type":"text","text":"It is "},{"type":"text","text":"12°C.","citations":[{"type":"web_search_result_location","url":"https://weather.example","title":"Weather"}]}]}
+        """))
+        XCTAssertEqual(answer.text, "It is 12°C.")
+        XCTAssertEqual(answer.sources.map(\.url), ["https://weather.example"])
+        // A reply that ends with the search still shows what it said.
+        let cut = try WebSearch.apiResult(.anthropicAPI, object("""
+        {"content":[{"type":"text","text":"Searching now."},{"type":"server_tool_use","name":"web_search"},{"type":"web_search_tool_result","content":[]}]}
+        """))
+        XCTAssertEqual(cut.text, "Searching now.")
+    }
+
     /// A cited page opens with a click, so only web addresses are kept, from every route.
     func testOnlyWebAddressesAreKeptAsPages() throws {
         XCTAssertNil(WebSearch.page(title: "Files", url: "file:///etc/hosts"))

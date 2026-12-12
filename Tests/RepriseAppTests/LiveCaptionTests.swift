@@ -35,6 +35,24 @@ final class LiveCaptionTests: XCTestCase {
         XCTAssertEqual(decoded.lines, 2)
     }
 
+    @MainActor func testRecentCaptionTextSurvivesALineBreakAtItsEnd() {
+        // A long utterance without sentence marks ends in one line break, which is not where to cut.
+        let utterance = Array(repeating: "word", count: 150).joined(separator: " ") + "\n"
+        let recent = LiveCaptions.recent(utterance)
+        XCTAssertTrue(recent.hasSuffix("word word\n"), recent)
+        XCTAssertLessThanOrEqual(recent.count, 600)
+        XCTAssertFalse(LiveCaptions.recent(String(repeating: "가", count: 700) + "\n").isEmpty)
+        // An earlier break is still where the text is cut.
+        XCTAssertEqual(LiveCaptions.recent(String(repeating: "a", count: 700) + "\nlast line"), "last line")
+    }
+
+    @MainActor func testAPhraseStillBeingHeardFollowsEarlierWordsAfterASpace() {
+        XCTAssertEqual(LiveCaptions.shown("I think that", "we should"), "I think that we should")
+        XCTAssertEqual(LiveCaptions.shown("Done.\n", "Next"), "Done.\nNext")
+        XCTAssertEqual(LiveCaptions.shown("", "Hi"), "Hi")
+        XCTAssertEqual(LiveCaptions.shown("I think that", ""), "I think that")
+    }
+
     /// Streams synthetic Swedish speech to OpenAI as live captions do, translated and as spoken.
     @MainActor func testOpenAICaptionsStreamWhenRequested() async throws {
         guard ProcessInfo.processInfo.environment["REPRISE_TEST_OPENAI"] == "1" else { throw XCTSkip("Set REPRISE_TEST_OPENAI=1 to caption with OpenAI.") }
