@@ -107,24 +107,23 @@ public actor MemoryTools {
                 } else {
                     let limit = query.limit
                     query.limit += 1
-                    let found = try await store.search(query)
-                    // A screen saved while text recognition did not answer gets its text later.
-                    let pending = (try? await store.textPending(ids: found.prefix(limit).map(\.id))) ?? []
-                    result = try Self.json(["memories": .array(found.prefix(limit).map { Self.summary($0, textPending: pending.contains($0.id)) }),
+                    let found = try await store.searchWithTextStatus(query)
+                    result = try Self.json(["memories": .array(found.prefix(limit).map { Self.summary($0.moment, textPending: $0.textPending) }),
                         "next_offset": found.count > limit ? .int(query.offset + limit) : .null,
                         "order": query.text.isEmpty ? "newest_first" : "relevance",
                         "timezone": .string(TimeZone.autoupdatingCurrent.identifier)])
                 }
             case "reprise_get_memory":
                 let id = try Self.string(arguments, "id", required: true, maximum: 256)
-                guard let moment = try await store.moment(id: id) else { throw MCPIntegrationError.message("Memory not found.") }
+                guard let snapshot = try await store.momentWithTextStatus(id: id) else { throw MCPIntegrationError.message("Memory not found.") }
+                let moment = snapshot.moment
                 let offset = try Self.integer(arguments, "text_offset", fallback: 0, range: 0...10_000_000)
                 let count = try Self.integer(arguments, "text_limit", fallback: 8_000, range: 1...16_000)
                 let segmentOffset = try Self.integer(arguments, "segment_offset", fallback: 0, range: 0...100_000)
                 let text = String(moment.text.dropFirst(offset).prefix(count))
                 var data = Self.summary(moment, characters: 0).objectValue ?? [:]
                 data.removeValue(forKey: "excerpt")
-                data["text_pending"] = .bool((try? await store.textPending(ids: [moment.id]))?.contains(moment.id) ?? false)
+                data["text_pending"] = .bool(snapshot.textPending)
                 data["text"] = .string(text)
                 data["text_offset"] = .int(offset)
                 data["next_text_offset"] = offset + text.count < moment.text.count ? .int(offset + text.count) : .null
