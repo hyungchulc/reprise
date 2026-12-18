@@ -11,6 +11,45 @@ final class ArchivePurgeTests: XCTestCase {
         return root
     }
 
+    func testScreenBookmarkedAfterSelectionKeepsItsOriginalStill() async throws {
+        let root = try temporaryRoot()
+        let store = try MomentStore(root: root, keys: testKeys)
+        let captures = root.appendingPathComponent("captures")
+        try FileManager.default.createDirectory(at: captures, withIntermediateDirectories: true)
+        let old = Date().addingTimeInterval(-7_200)
+        let still = Data("still".utf8)
+        for id in ["bookmarked", "late", "plain"] {
+            try still.write(to: captures.appendingPathComponent("\(id).heic"))
+            try await store.insert(Moment(id: id, timestamp: old, appName: "Editor",
+                                          imagePath: "captures/\(id).heic", isBookmarked: id == "bookmarked", byteCount: 5))
+        }
+        let selected = try await store.archivableFrames(before: Date(), limit: 10)
+        XCTAssertEqual(selected.map(\.id), ["late", "plain"])
+        let entries = selected.enumerated().map { index, moment in
+            MomentStore.ArchiveEntry(id: moment.id, imagePath: moment.imagePath, offset: Double(index), byteCount: 5)
+        }
+
+        // The encoder took its snapshot; the user bookmarks a still before the store commits.
+        try await store.setBookmarked(id: "late", value: true)
+        let movie = "archive/mixed.mp4"
+        let archived = try await store.archive(entries, into: movie)
+        XCTAssertEqual(archived, ["plain"])
+        let late = try await store.moment(id: "late")
+        XCTAssertEqual(late?.isBookmarked, true)
+        XCTAssertEqual(late?.imagePath, "captures/late.heic")
+        XCTAssertNil(late?.videoPath)
+        let retainedStill = captures.appendingPathComponent("late.heic")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: retainedStill.path))
+        if FileManager.default.fileExists(atPath: retainedStill.path) {
+            XCTAssertEqual(try Data(contentsOf: retainedStill), still)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: captures.appendingPathComponent("plain.heic").path))
+        let frames = try await store.frames(inArchive: movie)
+        XCTAssertEqual(frames.map(\.id), ["plain"])
+        let pending = try await store.pendingArchivePurges()
+        XCTAssertEqual(pending, [movie], "The encoded copy of the skipped frame must be purged")
+    }
+
     func testScreenDeletedWhileItsMovieWasEncodingIsQueuedForRemoval() async throws {
         let root = try temporaryRoot()
         let store = try MomentStore(root: root, keys: testKeys)
