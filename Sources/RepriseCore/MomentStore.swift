@@ -797,12 +797,12 @@ public actor MomentStore {
             for entry in entries {
                 try run("""
                     UPDATE moments SET image_path='',video_path=?,video_offset=?,byte_count=?
-                    WHERE id=? AND image_path=? AND video_path IS NULL AND kind='screen'
+                    WHERE id=? AND image_path=? AND video_path IS NULL AND kind='screen' AND bookmarked=0
                     """, [.text(movie), .real(entry.offset), .integer(max(0, entry.byteCount)), .text(entry.id), .text(entry.imagePath)])
                 if sqlite3_changes(database) > 0 { archived.append(entry.id); released.insert(entry.imagePath) }
             }
             released = try released.filter { try !isReferenced($0) }
-            // A screen deleted while the movie was encoding is inside it with no row left to say so.
+            // A screen skipped at commit may still be present in the encoded movie.
             if !archived.isEmpty, archived.count < entries.count { try requestPurge(of: movie) }
         }
         for id in archived { forget(id) }
