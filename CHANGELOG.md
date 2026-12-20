@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.9.0-alpha.21
+
+- **Screen text from MCP is no longer reported as finished while OCR is still writing.** `reprise_get_memory` and `reprise_search` read the text and its pending status from one row, so an empty or old excerpt is no longer returned as recognized.
+- **A screen bookmarked just before archiving keeps its original.** The archive step rechecks the bookmark in the same update that moves a still into a movie, so a still bookmarked after selection is left in place.
+
 ## 0.9.0-alpha.20
 
 - **Quitting no longer crashes while the library is being read.** Before it exits, Reprise now waits for the library query it is running, then closes the library, so a quit or an update install no longer leaves a crash report.
