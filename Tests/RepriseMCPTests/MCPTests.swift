@@ -68,6 +68,28 @@ final class MCPTests: XCTestCase {
         XCTAssertEqual(read.structuredContent?.objectValue?["text"], .string("budget review"))
     }
 
+
+    func testOCRTextAndStatusStayPairedAcrossTwoConnections() async throws {
+        let root = try fixture(), writer = try MomentStore(root: root, keys: testKeys)
+        try await writer.insert(Moment(id: "waiting", timestamp: Date(timeIntervalSince1970: 2), appName: "Fixture"), textRead: false)
+        try await writer.insert(Moment(id: "blank", timestamp: Date(timeIntervalSince1970: 1), appName: "Fixture"))
+        let reader = try MomentStore(root: root, readOnly: true, keys: testKeys)
+        let before = try await reader.momentWithTextStatus(id: "waiting")
+        let browse = try await reader.searchWithTextStatus(MomentQuery())
+        try await writer.saveRecognizedText(id: "waiting", text: "budget review")
+        let after = try await reader.momentWithTextStatus(id: "waiting")
+        let found = try await reader.searchWithTextStatus(MomentQuery(text: "budget"))
+        XCTAssertEqual(before?.moment.text, "")
+        XCTAssertEqual(before?.textPending, true)
+        XCTAssertEqual(browse.map { $0.moment.id }, ["waiting", "blank"])
+        XCTAssertEqual(browse.map { $0.textPending }, [true, false])
+        XCTAssertEqual(browse.map { $0.moment.text }, ["", ""])
+        XCTAssertEqual(after?.moment.text, "budget review")
+        XCTAssertEqual(after?.textPending, false)
+        XCTAssertEqual(found.map { $0.moment.text }, ["budget review"])
+        XCTAssertEqual(found.map { $0.textPending }, [false])
+    }
+
     func testFiltersInvalidArgumentsAndOverviewCoverage() async throws {
         let root = try fixture(), store = try MomentStore(root: root, keys: testKeys)
         try MCPAccess(enabled: true).save(root: root, keys: testKeys)

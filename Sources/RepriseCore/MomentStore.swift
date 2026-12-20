@@ -508,15 +508,19 @@ public actor MomentStore {
     }
 
     public func query(_ query: MomentQuery) throws -> [Moment] {
+        try queryWithTextStatus(query).map(\.moment)
+    }
+
+    private func queryWithTextStatus(_ query: MomentQuery) throws -> [(moment: Moment, textPending: Bool)] {
         try refreshCacheVersion()
         let (predicate, values) = filters(query)
-        let statement = try prepare("SELECT \(Self.columns) FROM moments \(predicate) ORDER BY timestamp DESC,id DESC LIMIT ? OFFSET ?")
+        let statement = try prepare("SELECT \(Self.columns), (kind='screen' AND text_revision IS NULL) FROM moments \(predicate) ORDER BY timestamp DESC,id DESC LIMIT ? OFFSET ?")
         defer { sqlite3_reset(statement); sqlite3_clear_bindings(statement) }
         try bind(values + [.integer(Int64(max(0, min(query.limit, 1_000)))), .integer(Int64(max(0, query.offset)))], to: statement)
-        var moments: [Moment] = []
+        var moments: [(moment: Moment, textPending: Bool)] = []
         while try step(statement) {
             let moment = readMoment(statement)
-            moments.append(moment)
+            moments.append((moment, sqlite3_column_int(statement, 17) != 0))
             remember(moment)
         }
         return moments
@@ -524,17 +528,22 @@ public actor MomentStore {
 
     /// FTS relevance is independent of the small, newest-first timeline window.
     public func search(_ query: MomentQuery) throws -> [Moment] {
-        guard !Self.tokens(query.text).isEmpty else { return try self.query(query) }
+        try searchWithTextStatus(query).map(\.moment)
+    }
+
+    /// Returns each result and its OCR status from the same database row.
+    public func searchWithTextStatus(_ query: MomentQuery) throws -> [(moment: Moment, textPending: Bool)] {
+        guard !Self.tokens(query.text).isEmpty else { return try queryWithTextStatus(query) }
         let (predicate, values) = filters(query, prefix: "m.", textPredicate: "moments_fts MATCH ?")
         let columns = Self.columns.split(separator: ",").map { "m.\($0)" }.joined(separator: ",")
         let statement = try prepare("""
-            SELECT \(columns) FROM moments m JOIN moments_fts ON moments_fts.rowid=m.rowid
+            SELECT \(columns), (m.kind='screen' AND m.text_revision IS NULL) FROM moments m JOIN moments_fts ON moments_fts.rowid=m.rowid
             \(predicate) ORDER BY bm25(moments_fts,2.0,4.0,1.0,2.0),m.timestamp DESC,m.id DESC LIMIT ? OFFSET ?
             """)
         defer { sqlite3_reset(statement); sqlite3_clear_bindings(statement) }
         try bind(values + [.integer(Int64(max(0, min(query.limit, 1_000)))), .integer(Int64(max(0, query.offset)))], to: statement)
-        var rows: [Moment] = []
-        while try step(statement) { rows.append(readMoment(statement)) }
+        var rows: [(moment: Moment, textPending: Bool)] = []
+        while try step(statement) { rows.append((readMoment(statement), sqlite3_column_int(statement, 17) != 0)) }
         return rows
     }
 
@@ -616,6 +625,15 @@ public actor MomentStore {
         let moment = readMoment(statement)
         remember(moment)
         return moment
+    }
+
+    /// This uncached read keeps the OCR status paired with the returned text.
+    public func momentWithTextStatus(id: String) throws -> (moment: Moment, textPending: Bool)? {
+        let statement = try prepare("SELECT \(Self.columns), (kind='screen' AND text_revision IS NULL) FROM moments WHERE id=?")
+        defer { sqlite3_reset(statement); sqlite3_clear_bindings(statement) }
+        try bind([.text(id)], to: statement)
+        guard try step(statement) else { return nil }
+        return (readMoment(statement), sqlite3_column_int(statement, 17) != 0)
     }
 
     public func moment(id: String, matching query: MomentQuery) throws -> Moment? {
